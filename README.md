@@ -130,6 +130,7 @@ orca-k2pro-camera/
 │   └── REVIEW_REPORT.md          # Independent four-eyes audit log
 ├── README.md
 ├── CHANGELOG.md
+├── LICENSE
 └── .gitignore
 ```
 

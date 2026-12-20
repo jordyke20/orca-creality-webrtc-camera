@@ -65,4 +65,17 @@ Cross-checked verbatim against OrcaSlicer `v2.5.4` C++ sources, official OrcaSli
   - `[PASS]` Code & docs consistency (all config keys, defaults, UI labels, and protocol details verified; `LICENSE` tracked for Round 3 pre-push)
   - `[PASS]` Static checks & 7-part harness including standalone isolation outside repo
 
+---
+
+## Validatieronde 3 — End-to-End Acceptance (OrcaSlicer `2.5.4`) & Pre-Push GitHub-Readiness Audit
+
+### End-to-End Acceptance Test Matrix (OrcaSlicer `2.5.4` on Windows)
+All 5 live tests executed by the user in OrcaSlicer `2.5.4` passed:
+- `[PASS]` **1. Install & Permissions:** Local plugin install (`Install local plugin`), plugin + `K2 Pro Camera` capability activation, Audit Hook prompts, zero errors in `Diagnostics` and `python_*.log`.
+- `[PASS]` **2. Cold Start:** `printer_ip` configured in `Config`, tab opened -> Fluidd (left) and live K2 Pro WebRTC H.264 video (right) rendered directly.
+- `[PASS]` **3. Recovery:** `Herverbind` and tab switch to *Prepare* and back recovered cleanly without duplicate connections or a locked stream slot.
+- `[PASS]` **4. Error Handling:** Unreachable IP produced clear UI error within timeout without freezing OrcaSlicer and without uncaught exceptions.
+- `[PASS]` **5. Concurrent Client Check:** Competing Creality Print / Creality Cloud session surfaced clear actionable UI hint and recovered cleanly on `Herverbind`.
+
+
 
