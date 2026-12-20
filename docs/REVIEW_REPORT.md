@@ -43,3 +43,26 @@ Cross-checked verbatim against OrcaSlicer `v2.5.4` C++ sources, official OrcaSli
   - `[PASS]` Zero real personal IPs, usernames, or local paths in repo sources
   - `[PASS]` User confirmed live moving video stream from K2 Pro in browser
 
+---
+
+## Validatieronde 2 — Plugin Implementation, Harness & Docs (`k2pro_camera_plugin.py`, `tests/test_plugin_harness.py`, `README.md`, `docs/PROTOCOL.md`, `CHANGELOG.md`)
+
+### Initial Audit — `FAIL` (`BLOCKER: 0`, `HIGH: 2`, `MEDIUM: 3`, `LOW: 5`)
+- **`[HIGH-1]`** `reconnectTimer` was not cleared when ICE recovered from `disconnected` -> `connected`/`completed`, and `hideCameraBanner()` was not called on ICE recovery. Fixed across `oniceconnectionstatechange`, `onconnectionstatechange`, `onFrame`, and `loadedmetadata`.
+- **`[HIGH-2]`** `scheduleAutoReconnect()` had no attempt cap and could retry infinitely on repeated ICE failure instead of retrying once as documented in `README.md`. Fixed with `MAX_AUTO_RECONNECT_ATTEMPTS = 1` resetting only on live frames or user-initiated reconnect/tab return.
+- **`[MEDIUM-1]`** Post-`await setRemoteDescription` status/banner write could overwrite `"Live"` on a fast LAN. Guarded with `frameCount === 0 && activePc.connectionState !== "connected"`.
+- **`[MEDIUM-2]`** Teardown paths bumped `connectSeq` without bumping `activeRequestId`, allowing late `signaling_error` messages to overwrite collapsed/unconfigured UI states. Fixed with `cancelActiveSession()`.
+- **`[MEDIUM-3]`** Added direct harness tests in `tests/test_plugin_harness.py` for empirical `sys.addaudithook` ordering (`http.client.connect` first), plugin error branches, oversized offer UI-thread rejection, semaphore exhaustion, stale `request_id`/`on_unload` suppression, and string/comment-aware JS delimiter stack + DOM ID parity.
+- **`[LOW-1, LOW-2, LOW-3, LOW-5]`** Bound `loadedmetadata` fallback to `AbortSignal`, preserved `"Live"` on ICE `completed`, prevented `Vernieuw Fluidd` from tearing down a live camera on the same target, rejected oversized offers before spawning a worker thread, and checked `_is_request_current` before posting worker errors.
+- **`[LOW-4]`** Deferred creation of `LICENSE` file until Round 3 pre-push confirmation of license holder/year.
+
+### Re-Audit — **`PASS`** (`BLOCKER: 0`, `HIGH: 0`, `MEDIUM: 0`, `LOW: 1` deferred pre-push `LICENSE`)
+- Automated suite (`python -W default -m unittest discover -s tests -v`): **26/26 OK**, zero warnings, zero unused imports.
+- Checklist:
+  - `[PASS]` API-compliance 1-to-1 against `docs/SPEC_CONTRACT.md`
+  - `[PASS]` Security & Audit Hook (minimal `threading=True`, empirical 1-prompt `http.client.connect` ordering, strict validation & zero `innerHTML`/XSS)
+  - `[PASS]` UI responsiveness & resource cleanup (non-blocking worker, bounded reconnect, guaranteed socket/timer/peer cleanup)
+  - `[PASS]` Code & docs consistency (all config keys, defaults, UI labels, and protocol details verified; `LICENSE` tracked for Round 3 pre-push)
+  - `[PASS]` Static checks & 7-part harness including standalone isolation outside repo
+
+
