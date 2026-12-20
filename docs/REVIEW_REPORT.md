@@ -87,6 +87,41 @@ All 5 live tests executed by the user in OrcaSlicer `2.5.4` passed:
   - `[PASS]` `CHANGELOG.md` (`[1.0.0]`) matches `k2pro_camera_plugin.py` (`version = "1.0.0"`), MIT `LICENSE` present, `README.md` matches the tested OrcaSlicer `2.5.4` installation flow and repository tree (`LOW-1` resolved by listing `tests/__init__.py`).
   - `[PASS]` Standalone isolation test and full test suite re-verified: **26/26 OK**, zero warnings.
 
+---
+
+## v2.0.0 — Stap 0: Architecture & API Verification (`feat/device-tab-multi-creality`)
+
+### Initial Audit — `FAIL` (`BLOCKER: 2`, `HIGH: 4`, `MEDIUM: 2`, `LOW: 2`)
+- Verified `docs/V2_ARCHITECTURE_OPTIONS.md` verbatim against OrcaSlicer `v2.5.4` C++ sources and `AlexxIT/go2rtc`.
+- Resolved all 10 findings:
+  - Added `<orca.host.plugin.storage()>/settings.json` mirror (avoiding denied `"conf"`/`"secret"`/`"cert"` path keywords) so `on_load()` never touches unsynchronized `PresetBundle` or `self.get_config()`.
+  - Dropped companion `Script` capability (would have split the Config UI) and guarded `on_lifecycle_event` UI-thread checks via `orca.host.app_info()`.
+  - Documented `PrinterWebView::SendAPIKey()` (`window.fetch` plain-object headers, zero header logging, silent disconnect handling), off-main-thread Audit Hook fail-closed `PermissionError` -> `permission_required` handling, and Windows `allow_reuse_address = False`.
+
+### Re-Audit — **`PASS`** (`BLOCKER: 0`, `HIGH: 0`, `MEDIUM: 0`, `LOW: 1`)
+- User selected **Option B** (hardened `127.0.0.1` Device-UI HTTP server + auto `print_host` + optional `Pages` tab) and **clean `v2.0.0` rebrand** (`creality_webrtc_camera_plugin.py`).
+
+---
+
+## v2.0.0 — Validatieronde 1: Auto-Host & Hardened Device-UI PoC (`tests/test_v2_device_ui_poc.py`)
+
+### Initial Audit — `FAIL` (`BLOCKER: 0`, `HIGH: 3`, `MEDIUM: 4`, `LOW: 2`)
+- **`[HIGH-1]`** SSRF bypass via `localhost`, `localhost.local`, `inet_aton` hex/shorthand IPv4 (`0x7f000001`, `0xa9fea9fe`, `127.1`), and missing post-connect RFC 1918 `peer_ip` enforcement for `?host=` queries. Fixed in `validate_bare_host()`, `is_ssrf_safe_query_host()`, `ResolvedTarget.enforce_private_lan_peer`, and post-`conn.connect()` / pre-`conn.request()` validation in `exchange_creality_sdp()`.
+- **`[HIGH-2]`** Missing anti-framing headers (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, `Referrer-Policy: no-referrer`) and Fetch Metadata (`Sec-Fetch-Dest` / `Sec-Fetch-Site`) rejection enabling cross-origin iframe bypass of same-origin `POST /api/offer`. Fixed on both `GET` and `POST`.
+- **`[HIGH-3]`** Frontend JS `connect()` race condition, uncancelled 3s ICE timer, missing `AbortController`, missing `permission_required` auto-reconnect pause, missing `visibilitychange` cleanup/resume, and running `connect()` when unconfigured. Fixed with monotonic `connectGen`, `AbortController`, `HAS_TARGET`, and `permissionPaused`.
+- **`[MEDIUM-4..7]`** Added `_safe_js_json()` escaping (`</script>`-safe), silent disconnect handling in `DeviceUIHTTPServer.handle_error()`, explicit `PermissionError` re-raise in `resolve_ipv4_for_route()`/`detect_lan_ip_for_host()`, `BoundedSemaphore(4)` concurrency cap on `/api/offer`, strict finite `upstream_timeout` validation, and `server.stop()` thread join.
+- **`[LOW-8..9]`** Added duplicate `Host`/`Origin` header rejection (`get_all`), `Origin` check on `GET /api/state`, whitespace/duplicate `?host=` handling, and expanded `tests/test_v2_device_ui_unit.py` with full security & audit-order regression tests.
+
+### Re-Audit — **`PASS`** (`BLOCKER: 0`, `HIGH: 0`, `MEDIUM: 0`, `LOW: 1` optional Round 2 polish note)
+- Automated suite (`python -W default -m unittest discover -s tests -v`): **39/39 OK**, zero warnings, zero regressions on v1.0.0 protocol and harness tests, zero privacy leaks.
+- Checklist:
+  - `[PASS]` Host parsing & sanitization (`IP`, `IP:port`, `http://...`, `*.local`, malicious inputs)
+  - `[PASS]` Local server hardening (`127.0.0.1`-only, Windows `allow_reuse_address = False`, `Host`/`Origin`/CSRF/Fetch-Metadata/anti-framing/SSRF/non-logging `X-API-Key`)
+  - `[PASS]` Audit Hook & threading compliance (`server_bind` skips `gethostbyaddr`, `http.client.connect` before `detect_lan_ip_for_host`, `PermissionError` -> `permission_required`)
+  - `[PASS]` Inline HTML/JS safety & correctness
+  - `[PASS]` Privacy & stdlib-only hygiene
+
+
 
 
 

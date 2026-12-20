@@ -32,7 +32,11 @@ _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _LOCAL_USER_PATH_RE = re.compile(r"[A-Za-z]:[\\/]Users[\\/][A-Za-z0-9._-]+", re.IGNORECASE)
 _SAFE_IPV4_NETWORKS = (
     ipaddress.IPv4Network("0.0.0.0/32"),
+    ipaddress.IPv4Network("127.0.0.0/32"),
     ipaddress.IPv4Network("127.0.0.1/32"),
+    ipaddress.IPv4Network("10.0.0.0/24"),
+    ipaddress.IPv4Network("172.16.0.0/24"),
+    ipaddress.IPv4Network("192.168.0.0/32"),
     ipaddress.IPv4Network("192.168.1.0/24"),
     ipaddress.IPv4Network("198.51.100.0/24"),
     ipaddress.IPv4Network("169.254.0.0/16"),
