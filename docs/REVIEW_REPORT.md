@@ -121,6 +121,28 @@ All 5 live tests executed by the user in OrcaSlicer `2.5.4` passed:
   - `[PASS]` Inline HTML/JS safety & correctness
   - `[PASS]` Privacy & stdlib-only hygiene
 
+---
+
+## v2.0.0 — Validatieronde 2: Plugin Implementation, Docs & Independent Review (`creality_webrtc_camera_plugin.py`)
+
+### Initial Audit — `FAIL` (`BLOCKER: 0`, `HIGH: 1`, `MEDIUM: 2`, `LOW: 3`)
+- **`[HIGH-1]`** Steady-state 2.5s `/api/state` polling in `device_ui` mode triggered an infinite reconnect storm after any camera/ICE error because `shouldConnectCamera` included `(!activePc && !permissionPaused)`. Fixed to `msg.reconnect_camera === true || targetChanged`.
+- **`[MEDIUM-2]`** Non-permission HTTP `403` security rejections on `POST /api/offer` (such as stale CSRF token after plugin reload) fell back to `permission_required`. Added explicit `"code"` fields (`"forbidden"`, `"invalid_session_token"`) and simplified JS fallback to `data.code || "signaling_error"`.
+- **`[MEDIUM-3]`** Updated remaining stale `v1.0.0` lines in `docs/SPEC_CONTRACT.md` to reflect `creality_webrtc_camera_plugin.py`, `"Creality WebRTC Camera (K2 / Hi)"`, `"2.0.0"`, and `orca.request_permissions(threading=True, network=["http://127.0.0.1"])`.
+- **`[LOW-4]`** Moved `path.is_file()` inside `try/except OSError` in `load_mirrored_state()`.
+- **`[LOW-5]`** Added direct `creality_webrtc_camera_plugin.py` regression tests in `tests/test_plugin_harness.py` for `invalid_session_token`, `PermissionError -> permission_required`, post-connect non-RFC1918 peer `ssrf_blocked`, and non-looping JS polling.
+- **`[LOW-6]`** Broadened `docs/PROTOCOL.md` title/intro to `# Creality Local WebRTC Signaling Protocol (K2 / Hi)` while keeping hardware verification honestly scoped to K2 Pro.
+
+### Re-Audit — **`PASS`** (`BLOCKER: 0`, `HIGH: 0`, `MEDIUM: 0`, `LOW: 0`)
+- Automated suite (`python -W default -m unittest discover -s tests -v`): **39/39 OK**, zero warnings.
+- Checklist:
+  - `[PASS]` OrcaSlicer `2.5.4` API compliance (pure LF, no BOM, strict PEP 723, single capability, safe `on_load()` mirror, UI-guarded `on_lifecycle_event`)
+  - `[PASS]` Security & Audit Hook (minimal `threading=True, network=["http://127.0.0.1"]`, strict `127.0.0.1`-only, Windows `allow_reuse_address = False`, `Host`/`Origin`/Fetch-Metadata/anti-framing/CSRF/SSRF/post-connect RFC 1918 peer check, `SendAPIKey` safe)
+  - `[PASS]` Thread safety, UX edge cases & resource cleanup (deadlock-free locks, clean `on_unload()` shutdown, no reconnect storm)
+  - `[PASS]` Honest compatibility claims & 100% code/docs parity
+  - `[PASS]` Static quality, stdlib-only imports, docstrings/type-hints, standalone isolation test & zero personal data
+
+
 
 
 

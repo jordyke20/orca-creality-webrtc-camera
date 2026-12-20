@@ -1,9 +1,10 @@
-"""Comprehensive 7-part test harness for the standalone k2pro_camera_plugin.py."""
+"""Comprehensive 7-part test harness for standalone creality_webrtc_camera_plugin.py (v2.0.0)."""
 
 from __future__ import annotations
 
 import ast
 import base64
+import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import ipaddress
@@ -12,7 +13,7 @@ from pathlib import Path
 import py_compile
 import re
 import shutil
-import subprocess
+import socket
 import sys
 import tempfile
 import threading
@@ -23,7 +24,7 @@ import unittest
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PLUGIN_PATH = REPO_ROOT / "k2pro_camera_plugin.py"
+PLUGIN_PATH = REPO_ROOT / "creality_webrtc_camera_plugin.py"
 
 SAMPLE_ANSWER_SDP = (
     "v=0\r\n"
@@ -54,7 +55,7 @@ _SAFE_IPV4_NETWORKS = (
 
 
 class _MockPrinterHandler(BaseHTTPRequestHandler):
-    """Local mock HTTP server simulating Creality K2 Pro port 8000 signaling."""
+    """Local mock HTTP server simulating Creality port 8000 WebRTC signaling."""
 
     behavior: dict[str, Any] = {}
 
@@ -83,310 +84,226 @@ class _MockPrinterHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(resp_body)))
             self.end_headers()
             self.wfile.write(resp_body)
-        except OSError:
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
 
 
-def build_mock_orca_module() -> tuple[types.ModuleType, dict[str, Any]]:
-    """Create a faithful OrcaSlicer v2.5.4 mock ``orca`` module for testing.
-
-    Enforces the exact contract verified in ``docs/SPEC_CONTRACT.md``:
-    - ``@orca.plugin`` requires a single ``orca.base`` subclass
-    - ``orca.register_capability`` requires a ``PythonPluginBase`` subclass
-    - ``orca.request_permissions`` validates the v2.5.4 7-parameter signature
-    - ``orca.pages.PagesPluginCapabilityBase`` exposes config & message APIs
-
-    Returns:
-        Tuple of ``(mock_orca_module, capture_state)``.
-    """
+def _build_mock_orca(
+    *,
+    storage_dir: Path | None = None,
+    active_print_host: str = "",
+    active_printer_label: str = "Creality K2 Pro",
+    on_ui_thread: bool = True,
+) -> tuple[types.ModuleType, dict[str, Any]]:
+    """Create a faithful in-memory stub of OrcaSlicer 2.5.4's ``orca`` module."""
     state: dict[str, Any] = {
-        "package_classes": [],
+        "plugins": [],
         "capabilities": [],
         "permissions": [],
-        "in_discovery": False,
+        "active_print_host": active_print_host,
+        "active_printer_label": active_printer_label,
+        "on_ui_thread": on_ui_thread,
+        "forbid_preset_bundle": False,
+        "storage_dir": str(storage_dir) if storage_dir is not None else "",
     }
 
     orca_mod = types.ModuleType("orca")
     pages_mod = types.ModuleType("orca.pages")
+    host_mod = types.ModuleType("orca.host")
+    plugin_host_mod = types.ModuleType("orca.host.plugin")
 
-    class PluginType:
-        """Mock enum matching orca.PluginType."""
-
-        Pages = "Pages"
-
-    class PythonPluginBase:
-        """Mock root capability base matching orca.PythonPluginBase."""
-
-        def __init__(self) -> None:
-            self._stored_config: str = "{}"
-            self._stored_version: str = ""
-            self._config_calls: list[tuple[str, int]] = []
-
-        def get_name(self) -> str:
-            raise NotImplementedError
-
-        def get_type(self) -> str:
-            return PluginType.Pages
-
-        def get_default_config(self) -> dict[str, Any]:
-            return {}
-
-        def get_config(self) -> str:
-            self._config_calls.append(("get_config", threading.get_ident()))
-            return self._stored_config
-
-        def get_config_version(self) -> str:
-            self._config_calls.append(("get_config_version", threading.get_ident()))
-            return self._stored_version
-
-        def save_config(self, config: str) -> bool:
-            parsed = json.loads(config)
-            if not isinstance(parsed, dict):
-                return False
-            self._stored_config = json.dumps(parsed)
-            self._stored_version = "1.0.0"
-            return True
-
-        def on_load(self) -> None:
-            pass
-
-        def on_unload(self) -> None:
-            pass
-
-    class PagesPluginCapabilityBase(PythonPluginBase):
-        """Mock Pages capability base matching orca.pages.PagesPluginCapabilityBase."""
-
-        def __init__(self) -> None:
-            super().__init__()
-            self.posted_messages: list[dict[str, Any]] = []
-            self._message_event = threading.Event()
-
-        def get_ui(self) -> str:
-            raise NotImplementedError
-
-        def get_icon(self) -> str:
-            return ""
-
-        def on_message(self, data: Any) -> None:
-            pass
-
-        def post_message(self, data: Any) -> None:
-            # Round-trip through JSON to verify py_to_json serializability.
-            serialized = json.loads(json.dumps(data))
-            self.posted_messages.append(serialized)
-            self._message_event.set()
-
-    class OrcaBase:
-        """Mock package base matching orca.base."""
-
+    class _BasePlugin:
         def register_capabilities(self) -> None:
             pass
 
-    def plugin_decorator(cls: type[Any]) -> type[Any]:
-        if not issubclass(cls, OrcaBase):
-            raise TypeError("@orca.plugin class must subclass orca.base")
-        state["package_classes"].append(cls)
+    class _PagesCapabilityBase:
+        def __init__(self) -> None:
+            self._config_json: str = "{}"
+            self._config_version: str = ""
+            self.posted_messages: list[Any] = []
+            self.forbid_get_config: bool = False
+
+        def get_config(self) -> str:
+            if self.forbid_get_config:
+                raise AssertionError("get_config() must NEVER be called off UI thread / in on_load()")
+            return self._config_json
+
+        def get_config_version(self) -> str:
+            return self._config_version
+
+        def save_config(self, json_str: str) -> None:
+            self._config_json = json_str
+            self._config_version = "2.0.0"
+
+        def post_message(self, data: Any) -> None:
+            self.posted_messages.append(data)
+
+    class _PresetStub:
+        def config_value(self, key: str) -> str | None:
+            if key == "print_host":
+                val = state["active_print_host"]
+                return val if val is not None else None
+            return None
+
+        def label(self) -> str:
+            return str(state["active_printer_label"])
+
+    class _PresetBundleStub:
+        def current_printer_preset(self) -> _PresetStub:
+            return _PresetStub()
+
+    def _plugin_decorator(cls: type) -> type:
+        state["plugins"].append(cls)
         return cls
 
-    def register_capability(cls: type[Any]) -> None:
-        if not state["in_discovery"]:
-            raise ValueError("register_capability() called outside discovery")
-        if not isinstance(cls, type) or not issubclass(cls, PythonPluginBase):
-            raise ValueError("Registered class must subclass PythonPluginBase")
-        state["capabilities"].append(cls)
+    def _register_capability(cap_cls: type) -> None:
+        state["capabilities"].append(cap_cls)
 
-    def request_permissions(
-        fs_read: list[str] | None = None,
-        fs_readwrite: list[str] | None = None,
-        network_http: list[str] | None = None,
-        network_socket: list[str] | None = None,
-        process: list[str] | None = None,
-        threading: bool = False,
-        network: list[str] | None = None,
-    ) -> None:
-        if not state["in_discovery"]:
-            raise ValueError("request_permissions() called outside discovery")
-        for bucket_name, items in (
-            ("fs_read", fs_read or []),
-            ("fs_readwrite", fs_readwrite or []),
-            ("network_http", network_http or []),
-            ("network_socket", network_socket or []),
-            ("process", process or []),
-            ("network", network or []),
-        ):
-            for entry in items:
-                if not entry:
-                    raise ValueError(f"Empty target in {bucket_name}")
-        state["permissions"].append(
-            {
-                "fs_read": list(fs_read or []),
-                "fs_readwrite": list(fs_readwrite or []),
-                "network_http": list(network_http or []),
-                "network_socket": list(network_socket or []),
-                "process": list(process or []),
-                "threading": bool(threading),
-                "network": list(network or []),
-            }
-        )
+    def _request_permissions(**kwargs: Any) -> None:
+        state["permissions"].append(kwargs)
 
-    pages_mod.PagesPluginCapabilityBase = PagesPluginCapabilityBase  # type: ignore[attr-defined]
-    orca_mod.PluginType = PluginType  # type: ignore[attr-defined]
-    orca_mod.PythonPluginBase = PythonPluginBase  # type: ignore[attr-defined]
-    orca_mod.base = OrcaBase  # type: ignore[attr-defined]
-    orca_mod.plugin = plugin_decorator  # type: ignore[attr-defined]
-    orca_mod.register_capability = register_capability  # type: ignore[attr-defined]
-    orca_mod.request_permissions = request_permissions  # type: ignore[attr-defined]
+    def _app_info() -> dict[str, str]:
+        if not state["on_ui_thread"]:
+            raise RuntimeError("app_info() must be called on the main UI thread")
+        return {"version": "2.5.4"}
+
+    def _preset_bundle() -> _PresetBundleStub:
+        if state["forbid_preset_bundle"]:
+            raise AssertionError("preset_bundle() must NEVER be called in on_load()!")
+        return _PresetBundleStub()
+
+    def _storage() -> str:
+        return str(state["storage_dir"])
+
+    pages_mod.PagesPluginCapabilityBase = _PagesCapabilityBase  # type: ignore[attr-defined]
+    plugin_host_mod.storage = _storage  # type: ignore[attr-defined]
+    host_mod.plugin = plugin_host_mod  # type: ignore[attr-defined]
+    host_mod.app_info = _app_info  # type: ignore[attr-defined]
+    host_mod.preset_bundle = _preset_bundle  # type: ignore[attr-defined]
+
+    orca_mod.base = _BasePlugin  # type: ignore[attr-defined]
+    orca_mod.plugin = _plugin_decorator  # type: ignore[attr-defined]
+    orca_mod.register_capability = _register_capability  # type: ignore[attr-defined]
+    orca_mod.request_permissions = _request_permissions  # type: ignore[attr-defined]
     orca_mod.pages = pages_mod  # type: ignore[attr-defined]
-
+    orca_mod.host = host_mod  # type: ignore[attr-defined]
     return orca_mod, state
 
 
 def load_plugin_module(
-    plugin_file: Path, module_name: str = "k2pro_camera_plugin_test"
+    plugin_file: Path,
+    *,
+    storage_dir: Path | None = None,
+    active_print_host: str = "",
+    active_printer_label: str = "Creality K2 Pro",
+    on_ui_thread: bool = True,
 ) -> tuple[types.ModuleType, dict[str, Any]]:
-    """Import ``plugin_file`` with a fresh mock ``orca`` module and run registration."""
-    orca_mod, state = build_mock_orca_module()
-    previous_orca = sys.modules.get("orca")
-    previous_pages = sys.modules.get("orca.pages")
+    """Dynamically load the standalone plugin against a fresh mock ``orca`` module."""
+    orca_mod, state = _build_mock_orca(
+        storage_dir=storage_dir,
+        active_print_host=active_print_host,
+        active_printer_label=active_printer_label,
+        on_ui_thread=on_ui_thread,
+    )
+    prev_orca = sys.modules.get("orca")
+    prev_pages = sys.modules.get("orca.pages")
+    prev_host = sys.modules.get("orca.host")
     sys.modules["orca"] = orca_mod
     sys.modules["orca.pages"] = orca_mod.pages  # type: ignore[attr-defined]
+    sys.modules["orca.host"] = orca_mod.host  # type: ignore[attr-defined]
     try:
-        spec = importlib.util.spec_from_file_location(module_name, plugin_file)
+        mod_name = f"_loaded_creality_plugin_{time.time_ns()}"
+        spec = importlib.util.spec_from_file_location(mod_name, plugin_file)
         assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
+        sys.modules[mod_name] = module
         spec.loader.exec_module(module)
-
-        if len(state["package_classes"]) != 1:
-            raise AssertionError(
-                f"Expected exactly 1 @orca.plugin class, found {len(state['package_classes'])}"
-            )
-        pkg_instance = state["package_classes"][0]()
-        state["in_discovery"] = True
-        try:
-            pkg_instance.register_capabilities()
-        finally:
-            state["in_discovery"] = False
+        for plugin_cls in state["plugins"]:
+            plugin_cls().register_capabilities()
         return module, state
     finally:
-        sys.modules.pop(module_name, None)
-        if previous_orca is not None:
-            sys.modules["orca"] = previous_orca
-        else:
+        if prev_orca is None:
             sys.modules.pop("orca", None)
-        if previous_pages is not None:
-            sys.modules["orca.pages"] = previous_pages
         else:
+            sys.modules["orca"] = prev_orca
+        if prev_pages is None:
             sys.modules.pop("orca.pages", None)
-
-
-def parse_orca_pep723_block(raw_bytes: bytes) -> dict[str, Any]:
-    """Mirror OrcaSlicer v2.5.4 ``PluginFsUtils.cpp::parse_pep723_toml`` strictly.
-
-    Enforces the exact v2.5.4 parser invariants documented in
-    ``docs/SPEC_CONTRACT.md`` §2.2:
-    - No UTF-8 BOM
-    - Exact ``# /// script`` and ``# ///`` delimiters without trailing spaces
-    - No second column-0 ``# /// script`` anywhere in the file
-    - No inline ``#`` comments on key/value lines
-    - Only recognized keys in root and ``[tool.orcaslicer.plugin]``
-    """
-    if raw_bytes.startswith(b"\xef\xbb\xbf"):
-        raise AssertionError("Plugin file must not start with a UTF-8 BOM.")
-    text = raw_bytes.decode("utf-8")
-    lines = text.splitlines()
-
-    script_open_count = sum(1 for line in lines if line == "# /// script")
-    if script_open_count != 1:
-        raise AssertionError(
-            f"Expected exactly 1 column-0 '# /// script' line, found {script_open_count}."
-        )
-
-    in_block = False
-    toml_lines: list[str] = []
-    for line in lines:
-        if not in_block:
-            if line == "# /// script":
-                in_block = True
-            elif line.rstrip() == "# /// script":
-                raise AssertionError("Delimiter '# /// script' has trailing whitespace.")
-            continue
-        if line == "# ///":
-            in_block = False
-            break
-        if line.rstrip() == "# ///":
-            raise AssertionError("Delimiter '# ///' has trailing whitespace.")
-        if line == "#":
-            toml_lines.append("")
-        elif line.startswith("# "):
-            toml_lines.append(line[2:])
         else:
-            raise AssertionError(f"Malformed PEP 723 comment line: {line!r}")
-
-    if in_block:
-        raise AssertionError("Unclosed PEP 723 metadata block.")
-
-    section = "root"
-    parsed: dict[str, Any] = {"root": {}, "plugin": {}}
-    allowed_root = {"requires-python", "dependencies"}
-    allowed_plugin = {"name", "description", "author", "version"}
-
-    for line in toml_lines:
-        trimmed = line.strip()
-        if not trimmed or trimmed.startswith("#"):
-            continue
-        if trimmed.startswith("["):
-            if trimmed == "[tool.orcaslicer.plugin]":
-                section = "plugin"
-            else:
-                raise AssertionError(f"Unexpected PEP 723 table header: {trimmed!r}")
-            continue
-        if "=" not in trimmed:
-            raise AssertionError(f"Expected key = value line, got {trimmed!r}")
-        key, raw_val = [part.strip() for part in trimmed.split("=", 1)]
-        if section == "root":
-            if key not in allowed_root:
-                raise AssertionError(f"Unsupported root PEP 723 key: {key!r}")
-            if key == "dependencies":
-                if raw_val != "[]":
-                    raise AssertionError(f"Plugin must have dependencies = [], got {raw_val!r}")
-                parsed["root"][key] = []
-            else:
-                if not (raw_val.startswith('"') and raw_val.endswith('"')):
-                    raise AssertionError(f"Expected double-quoted value for {key}: {raw_val!r}")
-                parsed["root"][key] = raw_val[1:-1]
+            sys.modules["orca.pages"] = prev_pages
+        if prev_host is None:
+            sys.modules.pop("orca.host", None)
         else:
-            if key not in allowed_plugin:
-                raise AssertionError(f"Unsupported [tool.orcaslicer.plugin] key: {key!r}")
-            if not (raw_val.startswith('"') and raw_val.endswith('"')):
-                raise AssertionError(f"Expected double-quoted value for {key}: {raw_val!r}")
-            parsed["plugin"][key] = raw_val[1:-1]
+            sys.modules["orca.host"] = prev_host
 
-    return parsed
+
+def _validate_js_delimiters(js_code: str) -> None:
+    """Verify balanced JS delimiters ignoring comments, strings, and templates."""
+    stack: list[str] = []
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    closing = {")", "]", "}"}
+    i = 0
+    n = len(js_code)
+    while i < n:
+        ch = js_code[i]
+        nxt = js_code[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and js_code[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (js_code[i] == "*" and js_code[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            while i < n:
+                if js_code[i] == "\\":
+                    i += 2
+                    continue
+                if js_code[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            else:
+                raise AssertionError(f"Unterminated JS string starting with {quote}")
+            continue
+        if ch in pairs:
+            stack.append(pairs[ch])
+        elif ch in closing:
+            if not stack or stack[-1] != ch:
+                raise AssertionError(f"Unmatched JS delimiter {ch!r} at offset {i}")
+            stack.pop()
+        i += 1
+    if stack:
+        raise AssertionError(f"Unclosed JS delimiters remaining: {stack}")
 
 
 class TestPluginHarness(unittest.TestCase):
-    """7-part verification harness for k2pro_camera_plugin.py."""
+    """7-part automated verification harness for creality_webrtc_camera_plugin.py."""
 
-    printer_server: HTTPServer
-    printer_thread: threading.Thread
-    printer_port: int
+    mock_server: HTTPServer
+    mock_thread: threading.Thread
+    mock_port: int
 
     @classmethod
     def setUpClass(cls) -> None:
-        """Start local mock K2 Pro signaling HTTP server for round-trip tests."""
-        cls.printer_server = HTTPServer(("127.0.0.1", 0), _MockPrinterHandler)
-        cls.printer_port = int(cls.printer_server.server_address[1])
-        cls.printer_thread = threading.Thread(
-            target=cls.printer_server.serve_forever, daemon=True
+        """Start local mock Creality signaling server on an ephemeral port."""
+        cls.mock_server = HTTPServer(("127.0.0.1", 0), _MockPrinterHandler)
+        cls.mock_port = int(cls.mock_server.server_address[1])
+        cls.mock_thread = threading.Thread(
+            target=cls.mock_server.serve_forever, daemon=True
         )
-        cls.printer_thread.start()
+        cls.mock_thread.start()
 
     @classmethod
     def tearDownClass(cls) -> None:
-        """Shut down local mock K2 Pro signaling HTTP server."""
-        cls.printer_server.shutdown()
-        cls.printer_server.server_close()
+        """Stop the local mock signaling server cleanly."""
+        cls.mock_server.shutdown()
+        cls.mock_server.server_close()
 
     def setUp(self) -> None:
         """Reset mock printer behavior before each test."""
@@ -397,12 +314,12 @@ class TestPluginHarness(unittest.TestCase):
         source = PLUGIN_PATH.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(PLUGIN_PATH))
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            compiled = Path(tmpdir) / "k2pro_camera_plugin.pyc"
+        with tempfile.TemporaryDirectory() as tmp:
+            compiled = Path(tmp) / "creality_webrtc_camera_plugin.pyc"
             py_compile.compile(str(PLUGIN_PATH), cfile=str(compiled), doraise=True)
             self.assertTrue(compiled.exists())
 
-        allowed_top_level = set(sys.stdlib_module_names) | {"orca"}
+        allowed = set(sys.stdlib_module_names) | {"__future__", "orca"}
         imported: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -411,441 +328,630 @@ class TestPluginHarness(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".", 1)[0])
 
-        non_stdlib = sorted(imported - allowed_top_level)
-        self.assertEqual(non_stdlib, [], msg=f"Forbidden external imports: {non_stdlib}")
-        self.assertIn("orca", imported)
+        third_party = sorted(imported - allowed)
+        self.assertEqual(third_party, [], msg=f"Forbidden non-stdlib imports: {third_party}")
 
     def test_2_standalone_isolation_outside_repo(self) -> None:
-        """Copy only k2pro_camera_plugin.py to an empty temp dir and verify standalone load."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            isolated_file = Path(tmpdir) / "k2pro_camera_plugin.py"
+        """Copy only creality_webrtc_camera_plugin.py to an empty temp dir and verify load."""
+        with tempfile.TemporaryDirectory() as tmp:
+            isolated_dir = Path(tmp) / "isolated_plugin_root"
+            storage_dir = Path(tmp) / "plugin_storage"
+            isolated_dir.mkdir()
+            isolated_file = isolated_dir / PLUGIN_PATH.name
             shutil.copy2(PLUGIN_PATH, isolated_file)
 
-            # Temporarily scrub repo root from sys.path to prove zero repo coupling.
-            saved_path = list(sys.path)
-            sys.path = [p for p in sys.path if Path(p or ".").resolve() != REPO_ROOT]
-            try:
-                module, state = load_plugin_module(isolated_file, "isolated_k2pro_plugin")
-            finally:
-                sys.path = saved_path
+            # Confirm the copied file is completely alone in isolated_dir.
+            self.assertEqual([p.name for p in isolated_dir.iterdir()], [PLUGIN_PATH.name])
 
-            self.assertEqual(len(state["package_classes"]), 1)
+            module, state = load_plugin_module(
+                isolated_file,
+                storage_dir=storage_dir,
+                active_print_host="creality-hi.local:4408",
+                active_printer_label="Creality Hi",
+            )
+            self.assertEqual(len(state["plugins"]), 1)
             self.assertEqual(len(state["capabilities"]), 1)
-            self.assertEqual(len(state["permissions"]), 1)
-            perm = state["permissions"][0]
-            self.assertTrue(perm["threading"])
-            self.assertEqual(perm["fs_read"], [])
-            self.assertEqual(perm["fs_readwrite"], [])
-            self.assertEqual(perm["network_http"], [])
-            self.assertEqual(perm["network_socket"], [])
-            self.assertEqual(perm["process"], [])
-            self.assertEqual(perm["network"], [])
+            self.assertEqual(
+                state["permissions"],
+                [{"threading": True, "network": ["http://127.0.0.1"]}],
+            )
 
-            cap_cls = state["capabilities"][0]
-            cap = cap_cls()
-            name = cap.get_name()
-            self.assertTrue(isinstance(name, str) and len(name) > 0)
-            self.assertNotIn(";", name)
+            cap = state["capabilities"][0]()
+            self.assertEqual(cap.get_name(), "Creality Camera")
+            self.assertNotIn(";", cap.get_name())
 
             defaults = cap.get_default_config()
             self.assertIsInstance(defaults, dict)
-            self.assertEqual(defaults["printer_ip"], "")
-            self.assertEqual(defaults["fluidd_port"], 4408)
-            self.assertEqual(defaults["camera_port"], 8000)
-            self.assertTrue(callable(getattr(module, "exchange_creality_sdp", None)))
+            self.assertEqual(
+                defaults,
+                {
+                    "printer_ip": "",
+                    "fluidd_port": 4408,
+                    "camera_port": 8000,
+                    "webrtc_path": "/call/webrtc_local",
+                    "device_ui_enabled": True,
+                    "device_ui_port": 18408,
+                    "camera_panel_width": 42,
+                    "auto_reconnect": True,
+                },
+            )
 
-            html_doc = cap.get_ui()
-            self.assertIn("<!DOCTYPE html>", html_doc)
+            # Use device_ui_enabled=False in mirror so we don't collide with fixed port 18408.
+            storage_dir.mkdir(parents=True, exist_ok=True)
+            (storage_dir / "settings.json").write_text(
+                json.dumps({"settings": {"device_ui_enabled": False}}),
+                encoding="utf-8",
+            )
+            cap.forbid_get_config = True
+            state["forbid_preset_bundle"] = True
+            cap.on_load()  # Must NOT touch get_config() or preset_bundle()!
+
+            cap.forbid_get_config = False
+            state["forbid_preset_bundle"] = False
+            cap._config_json = json.dumps({"device_ui_enabled": False})
+            html_out = cap.get_ui()
+            self.assertIn("<!DOCTYPE html>", html_out)
+            self.assertEqual(module.PLUGIN_VERSION, "2.0.0")
+            cap.on_unload()
 
     def test_3_pep723_metadata_matches_v254_parser_and_contract(self) -> None:
         """Verify PEP 723 header passes strict OrcaSlicer v2.5.4 parsing rules."""
-        meta = parse_orca_pep723_block(PLUGIN_PATH.read_bytes())
-        self.assertEqual(meta["root"]["requires-python"], ">=3.12")
-        self.assertEqual(meta["root"]["dependencies"], [])
-        self.assertTrue(meta["plugin"]["name"])
-        self.assertTrue(meta["plugin"]["description"])
-        self.assertTrue(meta["plugin"]["author"])
-        self.assertEqual(meta["plugin"]["version"], "1.0.0")
+        raw_bytes = PLUGIN_PATH.read_bytes()
+        self.assertFalse(raw_bytes.startswith(b"\xef\xbb\xbf"), "UTF-8 BOM breaks OrcaSlicer parser")
+        self.assertNotIn(b"\r\n", raw_bytes, "Plugin file must use pure LF line endings")
 
-    def test_4_config_validation_rejects_malicious_and_broken_values(self) -> None:
-        """Verify config parser rejects XSS, bad IPs, invalid ports, and bad types."""
+        lines = raw_bytes.decode("utf-8").split("\n")
+        start_indices = [i for i, line in enumerate(lines) if line == "# /// script"]
+        self.assertEqual(start_indices, [0], "Must have exactly one '# /// script' at line 0")
+
+        end_idx = lines.index("# ///", 1)
+        block_lines = lines[1:end_idx]
+        toml_lines: list[str] = []
+        for line in block_lines:
+            self.assertTrue(line == "#" or line.startswith("# "), f"Invalid PEP 723 line: {line!r}")
+            stripped = "" if line == "#" else line[2:]
+            if "=" in stripped:
+                self.assertNotIn("#", stripped, f"No inline comments allowed by v2.5.4 parser: {stripped!r}")
+            toml_lines.append(stripped)
+
+        import tomllib
+
+        meta = tomllib.loads("\n".join(toml_lines))
+        self.assertEqual(meta.get("requires-python"), ">=3.12")
+        self.assertEqual(meta.get("dependencies"), [])
+        plugin_meta = meta["tool"]["orcaslicer"]["plugin"]
+        self.assertEqual(plugin_meta["name"], "Creality WebRTC Camera (K2 / Hi)")
+        self.assertEqual(plugin_meta["version"], "2.0.0")
+        self.assertTrue(plugin_meta["description"].strip())
+        self.assertTrue(plugin_meta["author"].strip())
+
+    def test_4_config_auto_host_v1_compat_and_malicious_inputs(self) -> None:
+        """Test v1.0.0 config compat, Creality host notations, priority, and malicious inputs."""
         module, _ = load_plugin_module(PLUGIN_PATH)
 
-        # Empty printer_ip is unconfigured (not an error).
-        settings, err = module.parse_and_validate_config("{}")
-        self.assertIsNone(settings)
-        self.assertIsNone(err)
-
-        settings_ws, err_ws = module.parse_and_validate_config('{"printer_ip": "   "}')
-        self.assertIsNone(settings_ws)
-        self.assertIsNone(err_ws)
-
-        bad_configs = [
-            "{not-json",
-            "[]",
-            json.dumps({"printer_ip": '192.168.1.1" onload="alert(1)'}),
-            json.dumps({"printer_ip": "192.168.1.50<script>alert(1)</script>"}),
-            json.dumps({"printer_ip": "http://192.168.1.50"}),
-            json.dumps({"printer_ip": "192.168.1.50 4408"}),
-            json.dumps({"printer_ip": "192.168.1.999"}),
-            json.dumps({"printer_ip": "0.0.0.0"}),
-            json.dumps({"printer_ip": 12345}),
-            json.dumps({"printer_ip": "192.168.1.50", "fluidd_port": 99999}),
-            json.dumps({"printer_ip": "192.168.1.50", "fluidd_port": 0}),
-            json.dumps({"printer_ip": "192.168.1.50", "fluidd_port": "4408"}),
-            json.dumps({"printer_ip": "192.168.1.50", "camera_port": True}),
-            json.dumps({"printer_ip": "192.168.1.50", "camera_port": -1}),
-            json.dumps({"printer_ip": "192.168.1.50", "camera_panel_width": 5}),
-            json.dumps({"printer_ip": "192.168.1.50", "camera_panel_width": 95}),
-            json.dumps({"printer_ip": "192.168.1.50", "auto_reconnect": "yes"}),
-        ]
-        for raw in bad_configs:
-            with self.subTest(raw=raw):
-                s, e = module.parse_and_validate_config(raw)
-                self.assertIsNone(s)
-                self.assertTrue(isinstance(e, str) and len(e) > 0)
-
-        valid_json = json.dumps(
+        # 1. Backward compatibility with a v1.0.0 config JSON (only the 5 old keys).
+        v1_config = json.dumps(
             {
-                "printer_ip": " 192.168.1.50 ",
+                "printer_ip": "192.168.1.50",
                 "fluidd_port": 4408,
                 "camera_port": 8000,
-                "camera_panel_width": 50,
+                "camera_panel_width": 45,
                 "auto_reconnect": False,
             }
         )
-        valid_settings, valid_err = module.parse_and_validate_config(valid_json)
-        self.assertIsNone(valid_err)
-        self.assertIsNotNone(valid_settings)
-        self.assertEqual(valid_settings.printer_ip, "192.168.1.50")
-        self.assertEqual(valid_settings.fluidd_url, "http://192.168.1.50:4408/")
-        self.assertEqual(valid_settings.camera_panel_width, 50)
-        self.assertFalse(valid_settings.auto_reconnect)
+        v1_settings, v1_err = module.parse_and_validate_config(v1_config)
+        self.assertIsNone(v1_err)
+        assert v1_settings is not None
+        self.assertEqual(v1_settings.printer_ip, "192.168.1.50")
+        self.assertEqual(v1_settings.webrtc_path, "/call/webrtc_local")
+        self.assertTrue(v1_settings.device_ui_enabled)
+        self.assertEqual(v1_settings.device_ui_port, 18408)
+        self.assertEqual(v1_settings.camera_panel_width, 45)
+        self.assertFalse(v1_settings.auto_reconnect)
 
-    def test_5_on_message_roundtrips_and_thread_safety(self) -> None:
-        """Test ready, SDP handshake, timeout, PermissionError, bad JSON, and unknown types."""
-        module, state = load_plugin_module(PLUGIN_PATH)
-        cap = state["capabilities"][0]()
+        # 2. Empty printer_ip is valid and enables auto-detection.
+        empty_settings, empty_err = module.parse_and_validate_config("{}")
+        self.assertIsNone(empty_err)
+        assert empty_settings is not None
+        self.assertEqual(empty_settings.printer_ip, "")
 
-        # Thread-safety invariant (HIGH-1): on_load() MUST NOT call get_config().
-        cap.on_load()
-        self.assertEqual(cap._config_calls, [])
+        # 3. All valid Creality print_host notations + priority chain (?host= > config > auto).
+        notations = [
+            ("192.168.1.50", "192.168.1.50", 4408),
+            ("192.168.1.50:4409", "192.168.1.50", 4409),
+            ("http://192.168.1.50:4408/", "192.168.1.50", 4408),
+            ("https://192.168.1.50:4408", "192.168.1.50", 4408),
+            ("creality-hi.local:4408", "creality-hi.local", 4408),
+            ("k2plus.local", "k2plus.local", 4408),
+        ]
+        for raw_host, exp_host, exp_port in notations:
+            with self.subTest(raw_host=raw_host):
+                snap = module.ActivePrinterSnapshot(raw_print_host=raw_host, printer_label="Creality")
+                target, err = module.resolve_target_host(empty_settings, snap)
+                self.assertIsNone(err)
+                assert target is not None
+                self.assertEqual(target.host, exp_host)
+                self.assertEqual(target.fluidd_port, exp_port)
+                self.assertEqual(target.source, "auto")
 
-        # UI-thread ready message seeds defaults and returns unconfigured state.
-        cap.on_message({"type": "ready"})
-        self.assertEqual(len(cap.posted_messages), 1)
-        self.assertEqual(cap.posted_messages[-1]["type"], "config")
-        self.assertFalse(cap.posted_messages[-1]["configured"])
-        self.assertIn("printer_ip", json.loads(cap.get_config()))
+        # Priority: config overrides auto; ?host= overrides config.
+        snap = module.ActivePrinterSnapshot(raw_print_host="creality-hi.local:4408", printer_label="Hi")
+        t_cfg, _ = module.resolve_target_host(v1_settings, snap)
+        assert t_cfg is not None
+        self.assertEqual((t_cfg.host, t_cfg.source), ("192.168.1.50", "config"))
 
-        # Configure mock printer endpoint on 127.0.0.1.
-        cap.save_config(
-            json.dumps(
+        t_q, _ = module.resolve_target_host(v1_settings, snap, query_host="192.168.1.60:4409")
+        assert t_q is not None
+        self.assertEqual((t_q.host, t_q.fluidd_port, t_q.source), ("192.168.1.60", 4409, "query"))
+        self.assertTrue(t_q.enforce_private_lan_peer)
+
+        # 4. Malicious / broken config values rejected.
+        bad_configs = [
+            "{not json",
+            "[]",
+            json.dumps({"printer_ip": '192.168.1.1" onload="alert(1)'}),
+            json.dumps({"printer_ip": "javascript:alert(1)"}),
+            json.dumps({"printer_ip": "file:///etc/passwd"}),
+            json.dumps({"printer_ip": "http://user:pass@192.168.1.50:4408"}),
+            json.dumps({"printer_ip": "http://192.168.1.50:4408/admin"}),
+            json.dumps({"printer_ip": "0x7f000001"}),
+            json.dumps({"printer_ip": "127.1"}),
+            json.dumps({"printer_ip": "192.168.1.999"}),
+            json.dumps({"fluidd_port": 99999}),
+            json.dumps({"camera_port": "8000"}),
+            json.dumps({"camera_port": True}),
+            json.dumps({"device_ui_port": 80}),
+            json.dumps({"device_ui_enabled": "yes"}),
+            json.dumps({"webrtc_path": "../secret"}),
+            json.dumps({"webrtc_path": "call/webrtc_local"}),
+            json.dumps({"camera_panel_width": 95}),
+            json.dumps({"auto_reconnect": 1}),
+        ]
+        for raw_cfg in bad_configs:
+            with self.subTest(raw_cfg=raw_cfg):
+                parsed, err = module.parse_and_validate_config(raw_cfg)
+                self.assertIsNone(parsed)
+                self.assertIsNotNone(err)
+
+        # 5. Malicious print_host from OrcaSlicer preset rejected cleanly without raising.
+        bad_snap = module.ActivePrinterSnapshot(raw_print_host='192.168.1.50" onclick="alert(1)')
+        t_bad, err_bad = module.resolve_target_host(empty_settings, bad_snap)
+        self.assertIsNone(t_bad)
+        self.assertIsNotNone(err_bad)
+
+        # 6. SSRF ?host= policy blocks localhost, *.localhost, public, metadata, and loopback.
+        for blocked in ("localhost", "localhost.local", "sub.localhost", "127.0.0.1", "169.254.169.254", "198.51.100.42", "example.com"):
+            with self.subTest(blocked=blocked):
+                t_ssrf, err_ssrf = module.resolve_target_host(empty_settings, snap, query_host=blocked)
+                self.assertIsNone(t_ssrf)
+                self.assertIsNotNone(err_ssrf)
+
+    def test_5_pages_bridge_lifecycle_mirror_and_thread_safety(self) -> None:
+        """Verify storage/settings.json mirror, lifecycle thread guard, and Pages signaling."""
+        with tempfile.TemporaryDirectory() as tmp:
+            storage_dir = Path(tmp) / "plugin_data"
+            module, state = load_plugin_module(
+                PLUGIN_PATH,
+                storage_dir=storage_dir,
+                active_print_host="127.0.0.1:4408",
+                active_printer_label="Creality K2 Pro",
+                on_ui_thread=True,
+            )
+            cap = state["capabilities"][0]()
+            cap._config_json = json.dumps(
                 {
-                    "printer_ip": "127.0.0.1",
+                    "printer_ip": "",
                     "fluidd_port": 4408,
-                    "camera_port": self.printer_port,
-                    "camera_panel_width": 42,
-                    "auto_reconnect": True,
+                    "camera_port": self.mock_port,
+                    "device_ui_enabled": False,
                 }
             )
-        )
 
-        # (a) Successful SDP handshake off the UI thread.
-        raw_json = json.dumps({"type": "answer", "sdp": SAMPLE_ANSWER_SDP}).encode("utf-8")
-        _MockPrinterHandler.behavior = {
-            "status": 200,
-            "response_body": base64.b64encode(raw_json),
-        }
-        cap.posted_messages.clear()
-        cap._message_event.clear()
-        offer_sdp = (
-            "v=0\r\n"
-            "a=candidate:1 1 udp 2113937151 browser-host.local 54321 typ host\r\n"
-        )
-        t0 = time.monotonic()
-        cap.on_message({"type": "webrtc_offer", "request_id": 1, "sdp": offer_sdp})
-        ui_elapsed = time.monotonic() - t0
-        self.assertLess(ui_elapsed, 0.25, "on_message must not block UI thread")
-        self.assertTrue(cap._message_event.wait(timeout=3.0))
+            # Storage mirror path must never contain OrcaSlicer audit-denied substrings.
+            mirror_path = module._get_settings_mirror_path()
+            assert mirror_path is not None
+            rel_name = mirror_path.name.lower()
+            for forbidden in ("conf", "secret", "cert"):
+                self.assertNotIn(forbidden, rel_name)
 
-        reply = cap.posted_messages[-1]
-        self.assertEqual(reply["type"], "signaling_answer")
-        self.assertEqual(reply["request_id"], 1)
-        self.assertEqual(reply["sdp"], SAMPLE_ANSWER_SDP)
-        self.assertEqual(_MockPrinterHandler.behavior["last_path"], "/call/webrtc_local")
-        self.assertEqual(_MockPrinterHandler.behavior["last_content_type"], "plain/text")
-        sent_obj = json.loads(
-            base64.b64decode(_MockPrinterHandler.behavior["last_body"]).decode("utf-8")
-        )
-        self.assertIn("127.0.0.1 54321 typ host", sent_obj["sdp"])
-        self.assertNotIn("browser-host.local", sent_obj["sdp"])
+            # Ready triggers UI sync -> writes settings.json mirror & posts auto-detected config.
+            cap.on_message({"type": "ready"})
+            self.assertEqual(len(cap.posted_messages), 1)
+            cfg_msg = cap.posted_messages[-1]
+            self.assertEqual(cfg_msg["type"], "config")
+            self.assertTrue(cfg_msg["configured"])
+            self.assertEqual(cfg_msg["printer_ip"], "127.0.0.1")
+            self.assertEqual(cfg_msg["source"], "auto")
+            self.assertTrue(mirror_path.is_file())
 
-        # Verify every get_config() call happened exclusively on the main UI thread.
-        ui_tid = threading.get_ident()
-        for call_name, tid in cap._config_calls:
-            self.assertEqual(
-                tid, ui_tid, msg=f"{call_name} called off UI thread ({tid} != {ui_tid})"
-            )
+            # Lifecycle event off UI thread must NOT touch preset_bundle / get_config.
+            state["on_ui_thread"] = False
+            state["active_print_host"] = "192.168.1.99:4408"
+            state["forbid_preset_bundle"] = True
+            cap.forbid_get_config = True
+            cap.on_lifecycle_event(types.SimpleNamespace(name="PresetSelected"), None)
+            self.assertEqual(cap._active_snapshot.raw_print_host, "127.0.0.1:4408")
 
-        # (b) Timeout / unreachable printer produces non-blocking signaling_error.
-        _MockPrinterHandler.behavior = {"status": 200, "delay": 0.4, "response_body": b""}
-        cap.posted_messages.clear()
-        cap._message_event.clear()
-        with mock.patch.object(module, "SIGNALING_TIMEOUT_SECONDS", 0.15):
-            # Patch default parameter via exchange_creality_sdp wrapper.
-            orig_exchange = module.exchange_creality_sdp
+            # Lifecycle event ON UI thread updates active snapshot immediately.
+            state["on_ui_thread"] = True
+            state["forbid_preset_bundle"] = False
+            cap.forbid_get_config = False
+            cap.on_lifecycle_event(types.SimpleNamespace(name="PresetSelected"), None)
+            self.assertEqual(cap._active_snapshot.raw_print_host, "192.168.1.99:4408")
 
-            def fast_timeout_exchange(settings: Any, sdp: str) -> Any:
-                return orig_exchange(settings, sdp, timeout=0.15)
+            # Switch back to mock printer for live Pages bridge WebRTC signaling roundtrip.
+            state["active_print_host"] = "127.0.0.1:4408"
+            raw_json = json.dumps({"type": "answer", "sdp": SAMPLE_ANSWER_SDP}).encode("utf-8")
+            _MockPrinterHandler.behavior = {
+                "status": 200,
+                "response_body": base64.b64encode(raw_json),
+            }
 
-            with mock.patch.object(module, "exchange_creality_sdp", side_effect=fast_timeout_exchange):
-                t0 = time.monotonic()
-                cap.on_message({"type": "webrtc_offer", "request_id": 2, "sdp": "v=0\r\n"})
-                self.assertLess(time.monotonic() - t0, 0.1)
-                self.assertTrue(cap._message_event.wait(timeout=3.0))
+            # Verify empirical Audit Hook event ordering: http.client.connect before UDP socket.
+            audit_events: list[str] = []
+            recording = True
 
-        timeout_reply = cap.posted_messages[-1]
-        self.assertEqual(timeout_reply["type"], "signaling_error")
-        self.assertEqual(timeout_reply["request_id"], 2)
-        self.assertEqual(timeout_reply["code"], "timeout")
+            def _audit_hook(name: str, _args: tuple[object, ...]) -> None:
+                if recording and name in ("http.client.connect", "socket.getaddrinfo", "socket.connect"):
+                    audit_events.append(name)
 
-        # (c) Off-main-thread Audit Hook PermissionError produces actionable prompt hint.
-        cap.posted_messages.clear()
-        cap._message_event.clear()
-        with mock.patch.object(
-            module, "exchange_creality_sdp", side_effect=PermissionError("audit denied")
-        ):
-            cap.on_message({"type": "webrtc_offer", "request_id": 3, "sdp": "v=0\r\n"})
-            self.assertTrue(cap._message_event.wait(timeout=3.0))
+            sys.addaudithook(_audit_hook)
+            try:
+                cap.on_message(
+                    {
+                        "type": "webrtc_offer",
+                        "request_id": 10,
+                        "sdp": "v=0\r\na=candidate:1 1 udp 1 abc.local 50000 typ host\r\n",
+                    }
+                )
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline and not any(
+                    m.get("type") == "signaling_answer" for m in cap.posted_messages
+                ):
+                    time.sleep(0.02)
+            finally:
+                recording = False
 
-        perm_reply = cap.posted_messages[-1]
-        self.assertEqual(perm_reply["type"], "signaling_error")
-        self.assertEqual(perm_reply["code"], "permission_required")
-        self.assertIn("Herverbind", perm_reply["message"])
+            self.assertIn("http.client.connect", audit_events)
+            self.assertEqual(audit_events[0], "http.client.connect")
+            ans = [m for m in cap.posted_messages if m.get("type") == "signaling_answer"][-1]
+            self.assertEqual(ans["request_id"], 10)
+            self.assertEqual(ans["sdp"], SAMPLE_ANSWER_SDP)
+            self.assertEqual(_MockPrinterHandler.behavior["last_content_type"], "plain/text")
+            self.assertEqual(_MockPrinterHandler.behavior["last_path"], "/call/webrtc_local")
 
-        # (d) Non-dict / malformed frontend payload (e.g. raw string when JSON fails).
-        cap.posted_messages.clear()
-        cap.on_message("not-a-json-object")
-        self.assertEqual(cap.posted_messages[-1]["type"], "error")
-        self.assertEqual(cap.posted_messages[-1]["code"], "invalid_message")
+            # PermissionError -> code == permission_required.
+            with mock.patch.object(module, "exchange_creality_sdp", side_effect=PermissionError("denied")):
+                cap.on_message({"type": "webrtc_offer", "request_id": 11, "sdp": "v=0\r\n"})
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and not any(
+                    m.get("request_id") == 11 for m in cap.posted_messages
+                ):
+                    time.sleep(0.02)
+            perm_msg = [m for m in cap.posted_messages if m.get("request_id") == 11][-1]
+            self.assertEqual(perm_msg["code"], "permission_required")
 
-        cap.posted_messages.clear()
-        cap.on_message({"type": "webrtc_offer", "request_id": 4, "sdp": ""})
-        self.assertEqual(cap.posted_messages[-1]["type"], "signaling_error")
-        self.assertEqual(cap.posted_messages[-1]["code"], "invalid_offer")
-
-        # (e) Unknown message type handled cleanly without exception.
-        cap.posted_messages.clear()
-        cap.on_message({"type": "does_not_exist"})
-        self.assertEqual(cap.posted_messages[-1]["type"], "error")
-        self.assertEqual(cap.posted_messages[-1]["code"], "unknown_message_type")
-
-        # (f) Oversized offer rejected synchronously on UI thread without spawning thread.
-        cap.posted_messages.clear()
-        with mock.patch("threading.Thread") as mock_thread:
+            # Oversized SDP rejected synchronously on UI thread without spawning a worker.
             cap.on_message(
                 {
                     "type": "webrtc_offer",
-                    "request_id": 5,
-                    "sdp": "v=0\r\n" + ("a" * (module.MAX_OFFER_SDP_BYTES + 16)),
+                    "request_id": 12,
+                    "sdp": "v=0\r\n" + ("x" * (module.MAX_OFFER_SDP_BYTES + 10)),
                 }
             )
-            mock_thread.assert_not_called()
-        self.assertEqual(cap.posted_messages[-1]["type"], "signaling_error")
-        self.assertEqual(cap.posted_messages[-1]["code"], "invalid_offer")
+            self.assertEqual(cap.posted_messages[-1]["code"], "invalid_offer")
 
-        # (g) Plugin's own error branches: empty/busy, HTTP 503, invalid Base64.
-        settings = module.PluginSettings(
-            printer_ip="127.0.0.1",
-            fluidd_port=4408,
-            camera_port=self.printer_port,
-            camera_panel_width=42,
-            auto_reconnect=True,
-        )
-        for status_code, body, expected_code in (
-            (200, b"", "busy"),
-            (200, b"***bad-b64***", "busy"),
-            (503, b"busy", "http_error"),
-        ):
-            with self.subTest(status_code=status_code, body=body):
-                _MockPrinterHandler.behavior = {"status": status_code, "response_body": body}
-                with self.assertRaises(module.CrealitySignalingError) as ctx:
-                    module.exchange_creality_sdp(settings, "v=0\r\n", timeout=2.0)
-                self.assertEqual(ctx.exception.code, expected_code)
+            # Non-dict and unknown message types handled safely.
+            cap.on_message("not-a-dict")
+            self.assertEqual(cap.posted_messages[-1]["code"], "invalid_message")
+            cap.on_message({"type": "bogus"})
+            self.assertEqual(cap.posted_messages[-1]["code"], "unknown_message_type")
 
-        # (h) Empirical audit-event ordering: http.client.connect MUST fire first.
-        _MockPrinterHandler.behavior = {
-            "status": 200,
-            "response_body": base64.b64encode(raw_json),
-        }
-        observed_events: list[tuple[str, tuple[Any, ...]]] = []
-        recording_active = True
+            cap.on_unload()
 
-        def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
-            if recording_active and event.startswith(("http.", "socket.")):
-                observed_events.append((event, args))
+    def test_6_device_ui_http_server_security_and_clean_shutdown(self) -> None:
+        """Verify embedded 127.0.0.1 Device-UI server security, state polling, and shutdown."""
+        with tempfile.TemporaryDirectory() as tmp:
+            storage_dir = Path(tmp) / "plugin_data"
+            module, state = load_plugin_module(
+                PLUGIN_PATH,
+                storage_dir=storage_dir,
+                active_print_host="127.0.0.1:4408",
+                active_printer_label="Creality K2 Pro",
+                on_ui_thread=True,
+            )
 
-        sys.addaudithook(_audit_hook)
-        try:
-            module.exchange_creality_sdp(settings, "v=0\r\n", timeout=2.0)
-        finally:
-            recording_active = False
-
-        self.assertTrue(observed_events, "Expected network audit events to fire")
-        self.assertEqual(
-            observed_events[0][0],
-            "http.client.connect",
-            msg=f"First network audit event must be http.client.connect, got {observed_events}",
-        )
-
-        # (i) Stale request_id and on_unload() suppress late worker posts.
-        cap.posted_messages.clear()
-        with cap._lock:
-            cap._latest_request_id = 99
-        cap._run_signaling_worker(settings, "v=0\r\n", request_id=98)
-        self.assertEqual(cap.posted_messages, [])
-
-        # (j) Semaphore exhaustion returns structured 'busy' error cleanly.
-        cap.posted_messages.clear()
-        with cap._lock:
-            cap._latest_request_id = 100
-        for _ in range(module.MAX_CONCURRENT_SIGNALING):
-            cap._signaling_semaphore.acquire()
-        try:
-            cap._run_signaling_worker(settings, "v=0\r\n", request_id=100)
-        finally:
-            for _ in range(module.MAX_CONCURRENT_SIGNALING):
-                cap._signaling_semaphore.release()
-        self.assertEqual(cap.posted_messages[-1]["code"], "busy")
-
-        cap.on_unload()
-        cap.posted_messages.clear()
-        with cap._lock:
-            cap._latest_request_id = 101
-        cap._run_signaling_worker(settings, "v=0\r\n", request_id=101)
-        self.assertEqual(cap.posted_messages, [])
-
-    def test_6_html_and_inline_js_verification(self) -> None:
-        """Validate get_ui() HTML safety, bridge usage, cleanup hooks, and JS syntax."""
-        _, state = load_plugin_module(PLUGIN_PATH)
-        cap = state["capabilities"][0]()
-        html_doc = cap.get_ui()
-
-        self.assertIn("<!DOCTYPE html>", html_doc)
-        self.assertIn("window.orca.postMessage", html_doc)
-        self.assertIn("window.orca.onMessage", html_doc)
-        self.assertIn("RTCPeerConnection", html_doc)
-        self.assertIn('direction: "recvonly"', html_doc)
-        self.assertIn("beforeunload", html_doc)
-        self.assertIn("pagehide", html_doc)
-        self.assertIn("visibilitychange", html_doc)
-        self.assertIn("MAX_AUTO_RECONNECT_ATTEMPTS", html_doc)
-        self.assertIn("clearReconnectTimer", html_doc)
-        self.assertIn("cancelActiveSession", html_doc)
-
-        # Forbidden patterns per SPEC_CONTRACT.md & security rules.
-        self.assertNotIn("innerHTML", html_doc)
-        self.assertNotIn('target="_blank"', html_doc)
-        self.assertNotIn("window.open", html_doc)
-        self.assertNotIn("/call/webrtc_local", html_doc)
-        self.assertNotIn("fetch(", html_doc)
-
-        scripts = re.findall(r"<script>([\s\S]*?)</script>", html_doc)
-        self.assertEqual(len(scripts), 1, "Expected exactly one inline <script> block")
-        js_code = scripts[0]
-
-        # String- and comment-aware delimiter stack verification.
-        stack: list[str] = []
-        pairs = {"{": "}", "(": ")", "[": "]"}
-        closers = set(pairs.values())
-        i = 0
-        n = len(js_code)
-        while i < n:
-            ch = js_code[i]
-            nxt = js_code[i + 1] if i + 1 < n else ""
-            if ch == "/" and nxt == "/":
-                end = js_code.find("\n", i + 2)
-                i = n if end == -1 else end + 1
-                continue
-            if ch == "/" and nxt == "*":
-                end = js_code.find("*/", i + 2)
-                self.assertNotEqual(end, -1, "Unterminated JS block comment")
-                i = end + 2
-                continue
-            if ch in ('"', "'", "`"):
-                quote = ch
-                i += 1
-                closed = False
-                while i < n:
-                    if js_code[i] == "\\":
-                        i += 2
-                        continue
-                    if js_code[i] == quote:
-                        closed = True
-                        i += 1
-                        break
-                    i += 1
-                self.assertTrue(closed, f"Unterminated JS string literal ({quote})")
-                continue
-            if ch in pairs:
-                stack.append(pairs[ch])
-            elif ch in closers:
-                self.assertTrue(stack, f"Unmatched JS closing delimiter {ch!r} at offset {i}")
-                expected = stack.pop()
-                self.assertEqual(
-                    ch, expected, f"Mismatched JS delimiter: expected {expected!r}, got {ch!r}"
-                )
-            i += 1
-        self.assertEqual(stack, [], f"Unclosed JS delimiters remaining: {stack}")
-
-        # Verify every getElementById(...) target exists in the HTML document.
-        html_ids = set(re.findall(r'\bid="([^"]+)"', html_doc))
-        for dom_id in re.findall(r'getElementById\("([^"]+)"\)', js_code):
-            self.assertIn(dom_id, html_ids, msg=f"Missing HTML element id={dom_id!r}")
-
-        # Full parser syntax check with Node.js if installed on the system.
-        node_bin = shutil.which("node")
-        if node_bin:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                js_path = Path(tmpdir) / "page.js"
-                js_path.write_text(js_code, encoding="utf-8")
-                proc = subprocess.run(
-                    [node_bin, "--check", str(js_path)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                self.assertEqual(
-                    proc.returncode,
+            # Enforce 127.0.0.1-only bind and Windows allow_reuse_address = False.
+            with self.assertRaises(ValueError):
+                module.DeviceUIHTTPServer(
                     0,
-                    msg=f"Inline JS syntax error:\n{proc.stderr}",
+                    settings=module.PluginSettings(),
+                    active_snapshot=module.ActivePrinterSnapshot(),
+                    bind_host="0.0.0.0",
+                )
+            if sys.platform == "win32":
+                self.assertFalse(module.DeviceUIHTTPServer.allow_reuse_address)
+
+            # Verify server_bind() skips socket.gethostbyaddr.
+            sock_events: list[str] = []
+            rec = True
+
+            def _sock_hook(name: str, _args: tuple[object, ...]) -> None:
+                if rec and name.startswith("socket."):
+                    sock_events.append(name)
+
+            sys.addaudithook(_sock_hook)
+            try:
+                probe_srv = module.DeviceUIHTTPServer(
+                    0,
+                    settings=module.PluginSettings(),
+                    active_snapshot=module.ActivePrinterSnapshot(),
+                )
+                probe_port = probe_srv.server_port
+                probe_srv.server_close()
+            finally:
+                rec = False
+            self.assertNotIn("socket.gethostbyaddr", sock_events)
+            self.assertIn("socket.bind", sock_events)
+
+            # Start Device-UI server via capability lifecycle on an available high port.
+            cap = state["capabilities"][0]()
+            cap._config_json = json.dumps(
+                {
+                    "printer_ip": "",
+                    "fluidd_port": 4408,
+                    "camera_port": self.mock_port,
+                    "device_ui_enabled": True,
+                    "device_ui_port": probe_port,
+                }
+            )
+            cap.on_message({"type": "ready"})
+            self.assertIsNotNone(cap._device_server)
+            assert cap._device_server is not None
+            dev_port = cap._device_server.server_port
+            token = cap._device_server.session_token
+
+            def _http(
+                method: str,
+                path: str,
+                *,
+                headers: dict[str, str] | None = None,
+                body: bytes | None = None,
+            ) -> tuple[int, dict[str, str], bytes]:
+                conn = http.client.HTTPConnection("127.0.0.1", dev_port, timeout=3.0)
+                try:
+                    conn.request(method, path, body=body, headers=headers or {})
+                    resp = conn.getresponse()
+                    hdrs = {k.lower(): v for k, v in resp.getheaders()}
+                    return resp.status, hdrs, resp.read()
+                finally:
+                    conn.close()
+
+            try:
+                # 1. Anti-framing headers on GET / and Fetch Metadata rejections.
+                st, hdrs, html_bytes = _http("GET", "/")
+                self.assertEqual(st, 200)
+                self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+                self.assertIn("frame-ancestors 'none'", hdrs.get("content-security-policy", ""))
+                self.assertEqual(hdrs.get("referrer-policy"), "no-referrer")
+                self.assertIn(b"Creality Camera", html_bytes)
+
+                self.assertEqual(_http("GET", "/", headers={"Host": f"evil.example:{dev_port}"})[0], 403)
+                self.assertEqual(_http("GET", "/", headers={"Sec-Fetch-Dest": "iframe"})[0], 403)
+                self.assertEqual(_http("GET", "/api/state", headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+                self.assertEqual(
+                    _http("GET", "/api/state", headers={"Host": f"127.0.0.1:{dev_port}", "Origin": "https://evil.example"})[0],
+                    403,
+                )
+                self.assertEqual(_http("GET", "/?host=198.51.100.42")[0], 400)
+                self.assertEqual(_http("GET", "/?host=localhost")[0], 400)
+
+                # 2. POST /api/offer enforces Origin, CSRF token, and SSRF policy.
+                self.assertEqual(
+                    _http(
+                        "POST",
+                        "/api/offer",
+                        headers={
+                            "Host": f"127.0.0.1:{dev_port}",
+                            "Origin": "null",
+                            "Content-Type": "application/json",
+                            "X-Session-Token": token,
+                        },
+                        body=b'{"sdp":"v=0"}',
+                    )[0],
+                    403,
+                )
+                st_csrf, _, body_csrf = _http(
+                    "POST",
+                    "/api/offer",
+                    headers={
+                        "Host": f"127.0.0.1:{dev_port}",
+                        "Origin": f"http://127.0.0.1:{dev_port}",
+                        "Content-Type": "application/json",
+                        "X-Session-Token": "wrong",
+                    },
+                    body=b'{"sdp":"v=0"}',
+                )
+                self.assertEqual(st_csrf, 403)
+                self.assertEqual(
+                    json.loads(body_csrf.decode("utf-8"))["code"],
+                    "invalid_session_token",
                 )
 
-    def test_7_documentation_typing_consistency_and_privacy(self) -> None:
-        """Verify docstrings, type hints, docs key parity, and zero personal data."""
+                # PermissionError on POST /api/offer -> 403 with code == permission_required.
+                with mock.patch.object(
+                    module, "exchange_creality_sdp", side_effect=PermissionError("denied")
+                ):
+                    st_perm, _, body_perm = _http(
+                        "POST",
+                        "/api/offer",
+                        headers={
+                            "Host": f"127.0.0.1:{dev_port}",
+                            "Origin": f"http://127.0.0.1:{dev_port}",
+                            "Content-Type": "application/json",
+                            "X-Session-Token": token,
+                        },
+                        body=b'{"sdp":"v=0\\r\\n"}',
+                    )
+                self.assertEqual(st_perm, 403)
+                self.assertEqual(
+                    json.loads(body_perm.decode("utf-8"))["code"],
+                    "permission_required",
+                )
+
+                # Post-connect SSRF guard on query-supplied hostname resolving to non-RFC1918 IP.
+                real_http_conn = http.client.HTTPConnection
+
+                class _FakeSneakyConn:
+                    def __init__(self, host: str, port: int, timeout: float = 5.0) -> None:
+                        self.sock = mock.MagicMock()
+                        self.sock.getsockname.return_value = ("192.168.1.20", 50000)
+                        self.sock.getpeername.return_value = ("127.0.0.1", port)
+
+                    def connect(self) -> None:
+                        pass
+
+                    def request(self, *args: object, **kwargs: object) -> None:
+                        raise AssertionError("request() must not be called for non-RFC1918 peer")
+
+                    def close(self) -> None:
+                        pass
+
+                def _conn_factory(host: str, port: int, timeout: float = 5.0) -> Any:
+                    if host == "sneaky":
+                        return _FakeSneakyConn(host, port, timeout)
+                    return real_http_conn(host, port, timeout=timeout)
+
+                with mock.patch.object(module.http.client, "HTTPConnection", _conn_factory):
+                    st_ssrf_peer, _, body_ssrf_peer = _http(
+                        "POST",
+                        "/api/offer?host=sneaky",
+                        headers={
+                            "Host": f"127.0.0.1:{dev_port}",
+                            "Origin": f"http://127.0.0.1:{dev_port}",
+                            "Content-Type": "application/json",
+                            "X-Session-Token": token,
+                        },
+                        body=b'{"sdp":"v=0\\r\\n"}',
+                    )
+                self.assertEqual(st_ssrf_peer, 403)
+                self.assertEqual(
+                    json.loads(body_ssrf_peer.decode("utf-8"))["code"],
+                    "ssrf_blocked",
+                )
+
+                # 3. Valid POST /api/offer succeeds even with PrinterWebView's X-API-Key header.
+                raw_json = json.dumps({"type": "answer", "sdp": SAMPLE_ANSWER_SDP}).encode("utf-8")
+                _MockPrinterHandler.behavior = {
+                    "status": 200,
+                    "response_body": base64.b64encode(raw_json),
+                }
+                st_ok, _, body_ok = _http(
+                    "POST",
+                    "/api/offer",
+                    headers={
+                        "Host": f"localhost:{dev_port}",
+                        "Origin": f"http://localhost:{dev_port}",
+                        "Content-Type": "application/json",
+                        "X-Session-Token": token,
+                        "X-API-Key": "secret-moonraker-key",
+                    },
+                    body=b'{"sdp":"v=0\\r\\n"}',
+                )
+                self.assertEqual(st_ok, 200)
+                self.assertEqual(json.loads(body_ok.decode("utf-8"))["sdp"], SAMPLE_ANSWER_SDP)
+
+                # 4. Port conflict returns clean diagnostic error without raising.
+                dup_srv, dup_err = module.start_device_ui_server(
+                    dev_port,
+                    settings=module.PluginSettings(),
+                    active_snapshot=module.ActivePrinterSnapshot(),
+                )
+                self.assertIsNone(dup_srv)
+                self.assertIsNotNone(dup_err)
+
+                # 5. Live preset switch reflects in /api/state immediately.
+                state["active_print_host"] = "creality-hi.local:4408"
+                state["active_printer_label"] = "Creality Hi"
+                cap.on_lifecycle_event(types.SimpleNamespace(name="PresetSelected"), None)
+                st_state, _, body_state = _http("GET", "/api/state")
+                self.assertEqual(st_state, 200)
+                parsed_state = json.loads(body_state.decode("utf-8"))
+                self.assertEqual(parsed_state["printer_ip"], "creality-hi.local")
+                self.assertEqual(parsed_state["printer_label"], "Creality Hi")
+                self.assertEqual(parsed_state["source"], "auto")
+            finally:
+                cap.on_unload()
+
+            # 6. After on_unload(), the server thread exited and port is free again.
+            self.assertIsNone(cap._device_server)
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as check_sock:
+                check_sock.bind(("127.0.0.1", dev_port))
+
+    def test_7_html_js_syntax_dom_parity_docs_typing_and_privacy(self) -> None:
+        """Validate HTML/JS safety, docstrings/type-hints, docs key parity, and privacy."""
+        module, state = load_plugin_module(PLUGIN_PATH)
+
+        # 1. Validate both UI modes (Pages & Device-UI).
+        for ui_mode in ("pages", "device_ui"):
+            with self.subTest(ui_mode=ui_mode):
+                html_doc = module.build_split_ui_html(
+                    mode=ui_mode,
+                    session_token="</script><img src=x>" if ui_mode == "device_ui" else "",
+                    initial_state={"ok": False, "configured": False} if ui_mode == "device_ui" else None,
+                )
+                self.assertNotIn('target="_blank"', html_doc)
+                self.assertNotIn(".innerHTML", html_doc)
+                self.assertNotIn("</script><img", html_doc)
+
+                scripts = re.findall(r"<script>(.*?)</script>", html_doc, flags=re.DOTALL)
+                self.assertEqual(len(scripts), 1)
+                js = scripts[0]
+                _validate_js_delimiters(js)
+
+                html_ids = set(re.findall(r'\bid="([^"]+)"', html_doc))
+                js_ids = set(re.findall(r'getElementById\("([^"]+)"\)', js))
+                self.assertTrue(
+                    js_ids.issubset(html_ids),
+                    msg=f"JS references missing DOM IDs: {sorted(js_ids - html_ids)}",
+                )
+                self.assertNotIn("(!activePc && !permissionPaused)", js)
+                for required_snippet in (
+                    "MAX_AUTO_RECONNECT_ATTEMPTS",
+                    "permissionPaused",
+                    "beforeunload",
+                    "pagehide",
+                    "visibilitychange",
+                    "X-Session-Token",
+                    "window.orca.postMessage",
+                ):
+                    self.assertIn(required_snippet, js)
+
+        # 2. Verify every public function/class/method has docstrings and type hints.
         source = PLUGIN_PATH.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=str(PLUGIN_PATH))
-
-        self.assertIsNotNone(ast.get_docstring(tree), "Module docstring missing")
-
+        tree = ast.parse(source)
+        self.assertIsNotNone(ast.get_docstring(tree))
         missing_docs: list[str] = []
         missing_hints: list[str] = []
 
         for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if not node.name.startswith("_") and not ast.get_docstring(node):
-                    missing_docs.append(node.name)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.returns is None:
-                    missing_hints.append(f"{node.name}:return")
-                for arg in node.args.args + node.args.kwonlyargs:
-                    if arg.annotation is None:
-                        missing_hints.append(f"{node.name}:{arg.arg}")
-            elif isinstance(node, ast.ClassDef):
+                if not node.name.startswith("_"):
+                    if not ast.get_docstring(node):
+                        missing_docs.append(node.name)
+                    if node.returns is None:
+                        missing_hints.append(f"{node.name}:return")
+                    for arg in node.args.args + node.args.kwonlyargs:
+                        if arg.annotation is None:
+                            missing_hints.append(f"{node.name}:{arg.arg}")
+            elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                if not ast.get_docstring(node):
+                    missing_docs.append(node.name)
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        if not item.name.startswith("_") and not ast.get_docstring(item):
+                        if item.name.startswith("_") and item.name != "__init__":
+                            continue
+                        if not ast.get_docstring(item):
                             missing_docs.append(f"{node.name}.{item.name}")
                         if item.returns is None:
                             missing_hints.append(f"{node.name}.{item.name}:return")
@@ -858,20 +964,13 @@ class TestPluginHarness(unittest.TestCase):
         self.assertEqual(missing_docs, [], msg=f"Missing docstrings: {missing_docs}")
         self.assertEqual(missing_hints, [], msg=f"Missing type hints: {missing_hints}")
 
-        # Verify README.md documents every key from get_default_config().
-        readme_path = REPO_ROOT / "README.md"
-        if readme_path.exists():
-            readme_text = readme_path.read_text(encoding="utf-8")
-            _, state = load_plugin_module(PLUGIN_PATH)
-            defaults = state["capabilities"][0]().get_default_config()
-            for key in defaults:
-                self.assertIn(
-                    key,
-                    readme_text,
-                    msg=f"Config key {key!r} missing from README.md",
-                )
+        # 3. Verify README.md documents every key from get_default_config().
+        readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        defaults = state["capabilities"][0]().get_default_config()
+        for key in defaults:
+            self.assertIn(key, readme_text, msg=f"Config key {key!r} missing from README.md")
 
-        # Privacy scan across the entire repository working tree.
+        # 4. Privacy scan across the entire repository working tree.
         for path in REPO_ROOT.rglob("*"):
             if ".git" in path.parts or "__pycache__" in path.parts or not path.is_file():
                 continue

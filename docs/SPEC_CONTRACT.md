@@ -23,7 +23,7 @@ This document records the **source-verified technical contract** for the `orca-k
 
 ### 2.1 Bundled Embedded CPython Runtime
 - **Exact CPython version in OrcaSlicer `v2.5.4`:** **`3.12.13`** (verified in `deps/python3/python3.cmake:5`: `set(_python_version "3.12.13")`).
-- **Implication for code & typing:** All syntax, stdlib imports, and type hints in `k2pro_camera_plugin.py` MUST be compatible with Python `3.12` (and also execute cleanly under Python `3.14` during host test runs). Using `from __future__ import annotations` and Python 3.12 stdlib-only modules guarantees compatibility.
+- **Implication for code & typing:** All syntax, stdlib imports, and type hints in `creality_webrtc_camera_plugin.py` (v2.0.0; formerly `k2pro_camera_plugin.py` in v1.0.0) MUST be compatible with Python `3.12` (and also execute cleanly under Python `3.14` during host test runs). Using `from __future__ import annotations` and Python 3.12 stdlib-only modules guarantees compatibility.
 - **Dependencies policy:** Zero third-party packages (`dependencies = []`, which skips `uv` resolution per `PluginLoader.cpp:510-511`); Python standard library only.
 
 ### 2.2 PEP 723 Inline Script Metadata (`PluginFsUtils.cpp::parse_pep723_toml` & `read_python_plugin_metadata`)
@@ -49,10 +49,10 @@ Verified verbatim against `src/slic3r/plugin/PluginFsUtils.cpp` (lines 548–643
   # dependencies = []
   #
   # [tool.orcaslicer.plugin]
-  # name = "Creality K2 Pro Camera"
+  # name = "Creality WebRTC Camera (K2 / Hi)"
   # description = "..."
   # author = "..."
-  # version = "1.0.0"
+  # version = "2.0.0"
   # ///
   ```
 
@@ -131,7 +131,7 @@ Verified verbatim against `v2.5.4` (superseding outdated statements in `plugin_a
   ```
   - `request_permissions(...)` may ONLY be called inside `register_capabilities()` (before any capability instance exists or user config is read).
   - Because `printer_ip` is user-configured at runtime (never hardcoded), no printer IP can be declared in `network` / `network_http` at registration time.
-  - The plugin declares **only** `orca.request_permissions(threading=True)` in `register_capabilities()`, producing one upfront load-time modal Yes/No prompt (`PluginAuditManager.cpp:1982-2023`) for spawning background worker threads so the UI thread is never blocked.
+  - In v2.0.0, the plugin declares `orca.request_permissions(threading=True, network=["http://127.0.0.1"])` in `register_capabilities()`, producing one combined upfront load-time modal Yes/No prompt (`PluginAuditManager.cpp:1982-2023`) for spawning background threads and binding the local `127.0.0.1` Device-UI server (while LAN printer IPs remain approved dynamically on first connect).
 - **Verified `v2.5.4` Thread Audit Shim (`PythonPluginBridge.cpp:678-763`):**
   - Contrary to the outdated `plugin_audit_hook.md` wiki text, `v2.5.4` installs `install_python_thread_audit_shim` wrapping `_thread.start_new_thread`, `threading._start_new_thread`, and `threading.start_new_thread`.
   - Every thread spawned from an audited plugin context **inherits the plugin's `ScopedPluginAuditContext(plugin_key, capability)`** — therefore **all socket and HTTP calls made by our background signaling worker ARE audited**.
@@ -195,7 +195,7 @@ Verified verbatim against `AlexxIT/go2rtc` `internal/webrtc/client_creality.go` 
 - The K2 Pro's embedded WebRTC agent (`pear`) cannot reliably resolve browser mDNS `.local` hostnames.
 - **LAN IP Detection (route-accurate across VPN / Docker / VirtualBox):**
   - **Standalone verifier (`tests/test_k2_webrtc.py`) & helper:** Open an IPv4 UDP socket (`socket.AF_INET, socket.SOCK_DGRAM`), call `sock.connect((target_host, camera_port))`, and read `sock.getsockname()[0]` (always closing in a `with` context manager). For IPv4 literals, UDP `connect` performs only a kernel routing-table lookup and sends zero packets; for hostnames, OS DNS resolution (`socket.getaddrinfo`) occurs first.
-  - **OrcaSlicer plugin (`k2pro_camera_plugin.py`):** Open `http.client.HTTPConnection(host, port, timeout=5)` and call `conn.connect()` first (single audit prompt), then extract `conn.sock.getsockname()[0]` from the connected socket directly (falling back to UDP detection only if `conn.sock` is absent).
+  - **OrcaSlicer plugin (`creality_webrtc_camera_plugin.py`):** Open `http.client.HTTPConnection(host, port, timeout=5)` and call `conn.connect()` first (single audit prompt), then extract `conn.sock.getsockname()[0]` from the connected socket directly (falling back to `.local`-aware UDP detection only if `conn.sock` is absent).
   - **Failure guard:** Validate that the detected IP is a valid IPv4 address and **NOT** unspecified (`0.0.0.0`), loopback (`127.x.x.x`), or link-local (`169.254.x.x`) unless the printer target itself is loopback. If detection fails or returns an invalid/unspecified IP, do **NOT** rewrite `.local` to `0.0.0.0` — leave the candidate untouched and log a clear warning.
 - **Targeted SDP Rewrite Rule:**
   - Process SDP line-by-line (preserving `\r\n` / original line endings).
@@ -213,7 +213,7 @@ Verified verbatim against `AlexxIT/go2rtc` `internal/webrtc/client_creality.go` 
 3. **`get_config()` / `get_config_version()` thread safety:** Both touch unsynchronized `PresetBundle` (`PluginConfig.cpp:469-476`); must ONLY be called on the wxWidgets UI thread, never in `on_load()` or worker threads.
 4. **`get_default_config()` return type:** Wiki table header says `-> str`, while `v2.5.4` C++ trampoline (`PyPluginTrampoline.hpp:189-195`) requires the Python override to return a **`dict`**.
 5. **`get_config()` on fresh install:** Returns `"{}"` until saved or restored.
-6. **`orca.request_permissions` in `v2.5.4`:** Supports a 7th parameter `network=[]` beyond the 6 documented in `registry.md`, but cannot be used for dynamically configured printer IPs because `request_permissions()` only runs during `register_capabilities()`. Minimal upfront permission is `threading=True`.
+6. **`orca.request_permissions` in `v2.5.4`:** Supports a 7th parameter `network=[]` beyond the 6 documented in `registry.md`. While it cannot declare dynamically configured LAN printer IPs upfront (since `request_permissions()` runs during `register_capabilities()`), v2.0.0 uses `orca.request_permissions(threading=True, network=["http://127.0.0.1"])` to authorize the local `127.0.0.1` Device-UI server in one combined load-time prompt.
 7. **PEP 723 parser strictness (`PluginFsUtils.cpp:548-643, 1192-1200`):** No UTF-8 BOM, no trailing spaces on delimiters, no inline `#` comments on assignments, no second `# /// script` anywhere in the file, and non-empty `name` required for local `.py` install.
 8. **Creality `Content-Type` & transceiver direction:** Literally `plain/text` (`client_creality.go:56`) and video-only `recvonly` (`client_creality.go:35-37`).
 
@@ -222,7 +222,22 @@ Verified verbatim against `AlexxIT/go2rtc` `internal/webrtc/client_creality.go` 
 ## 5. Non-Negotiable Security, Privacy & Repository Invariants
 
 - **Zero personal data in Git:** No real printer IP, usernames, hostnames, or local filesystem paths anywhere in code, tests, docs, or commit messages. Use placeholders such as `192.168.1.50` in docs/examples and `--ip` / `K2_PRINTER_IP` in CLI test scripts.
-- **Zero external dependencies in `k2pro_camera_plugin.py`:** Python 3.12+ standard library only; single-file standalone plugin.
-- **Strict input validation & escaping:** Validate `printer_ip` (IPv4 or RFC-compliant hostname without scheme/path/whitespace/HTML chars) and ports (`1..65535`) before rendering HTML (`html.escape` + safe JSON embedding) or making network calls.
-- **No cross-origin calls from WebView to port `8000`:** All WebRTC signaling goes exclusively `WebView -> window.orca.postMessage -> Python worker thread -> K2 Pro :8000`.
-- **Resource cleanup:** Always close sockets, cancel timers, and close `RTCPeerConnection` on reconnect, page unload, and visibility transitions so the K2 Pro's WebRTC stream slot is never leaked.
+- **Zero external dependencies in `creality_webrtc_camera_plugin.py` (v2.0.0; formerly `k2pro_camera_plugin.py` in v1.0.0):** Python 3.12+ standard library only; single-file standalone plugin.
+- **Strict input validation & escaping:** Validate `printer_ip` / `print_host` / `?host=` (IPv4, `IP:port`, `http(s)://IP:port/`, or RFC 1123 / `*.local` hostname without credentials/paths/whitespace/HTML/non-canonical `inet_aton` forms), `webrtc_path`, and ports (`1..65535` or `1024..65535` for `device_ui_port`) before rendering HTML (`html.escape` + `</script>`-safe JSON) or making network calls.
+- **No cross-origin calls from WebView to port `8000`:** All WebRTC signaling goes exclusively `Pages WebView -> window.orca.postMessage -> Python worker` OR `Device Tab (127.0.0.1) -> same-origin CSRF-protected POST /api/offer -> Python -> printer :8000`.
+- **Resource cleanup:** Always close sockets, stop the local `DeviceUIHTTPServer` cleanly on `on_unload()`, cancel timers, and close `RTCPeerConnection` on reconnect, page unload, and visibility transitions so the printer's WebRTC stream slot is never leaked.
+
+---
+
+## 6. v2.0.0 Addendum — Additional Source-Verified OrcaSlicer `v2.5.4` APIs
+
+Verified verbatim in OrcaSlicer `v2.5.4` C++ sources (full citations in [V2_ARCHITECTURE_OPTIONS.md](V2_ARCHITECTURE_OPTIONS.md)):
+
+- **Active printer preset host & label (UI thread only):**
+  - `orca.host.preset_bundle().current_printer_preset().config_value("print_host")` (`PluginHostPresets.cpp:819-821, 875-877`, `PluginBindingUtils.hpp:79-84` returns `str` or `None`, zero Audit Hook prompts).
+  - `preset.label()` returns the active printer preset display name.
+- **Main-thread guard:** `orca.host.app_info()` enforces `require_main_thread` (`PluginHostApp.cpp:113`), raising `RuntimeError` off the wxWidgets UI thread.
+- **Lifecycle events:** `PluginCapabilityInterface.on_lifecycle_event(event, ctx)` (`PyPluginTrampoline.hpp:218-221`, `PythonPluginBridge.cpp:394-475`) receives `orca.LifecycleEvent` enum values (`PresetSelected`, `PresetSaved`, `ProjectOpened`, `NewProject`, `DeviceSelected`).
+- **Thread-safe plugin storage mirror:** `orca.host.plugin.storage()` (`PluginHost.cpp:19-28`) works from any audited callback (including `on_load()`) under `data_dir()/orca_plugins/plugin_data/<plugin_key>`. Mirror filename **`settings.json`** intentionally avoids OrcaSlicer's denied substrings (`conf`, `secret`, `cert`, `PluginAuditManager.cpp:2247-2254`).
+- **Combined local Device-UI permissions:** `orca.request_permissions(threading=True, network=["http://127.0.0.1"])` authorizes threading, `socket.__new__`, and `socket.bind(("127.0.0.1", port))` in one load-time prompt. `DeviceUIHTTPServer.server_bind()` calls `super(HTTPServer, self).server_bind()` to skip `socket.getfqdn()` / `socket.gethostbyaddr()`.
+- **`PrinterWebView::SendAPIKey()` compatibility (`PrinterWebView.cpp:291-327, 361-370`):** All `fetch()` calls in `device_ui` mode pass plain JS object `headers`, the local server never logs HTTP request headers, and `handle_error()` silently ignores reload-abort socket disconnects.
