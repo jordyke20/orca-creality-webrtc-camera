@@ -224,6 +224,7 @@ orca-k2pro-camera/
 ├── README.md
 ├── CHANGELOG.md
 ├── LICENSE
+├── .gitattributes
 └── .gitignore
 ```
 

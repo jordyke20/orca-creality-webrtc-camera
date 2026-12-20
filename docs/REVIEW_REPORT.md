@@ -142,6 +142,20 @@ All 5 live tests executed by the user in OrcaSlicer `2.5.4` passed:
   - `[PASS]` Honest compatibility claims & 100% code/docs parity
   - `[PASS]` Static quality, stdlib-only imports, docstrings/type-hints, standalone isolation test & zero personal data
 
+---
+
+## v2.0.0 — Validatieronde 3: End-to-End Acceptance (OrcaSlicer `2.5.4`) & Pre-Merge Audit
+
+### End-to-End Acceptance Test Matrix (OrcaSlicer `2.5.4` on Windows)
+All 6 live tests executed by the user in OrcaSlicer `2.5.4` passed:
+- `[PASS]` **1. Upgrade from `v1.0.0` & Permissions:** Replaced `k2pro_camera_plugin.py` with `creality_webrtc_camera_plugin.py`, approved combined load-time prompt (`threading` + `http://127.0.0.1`), zero errors in `Diagnostics` and `python_*.log`.
+- `[PASS]` **2. Auto-IP without manual Config (+ override):** Empty `printer_ip` automatically detected active printer preset `print_host` (`[Auto]`), and manual Config override takes precedence cleanly.
+- `[PASS]` **3. Standard *Apparaat* (Device) Tab:** Configured `http://127.0.0.1:18408/` in Wi-Fi → *Device UI* -> Fluidd (left) and live K2 Pro WebRTC camera (right) loaded directly inside OrcaSlicer's standard Device tab.
+- `[PASS]` **4. Klipper Upload & Print Check:** Native Klipper/Moonraker connection test / G-code upload remained 100% functional.
+- `[PASS]` **5. Recovery & Tab Switch:** `Herverbind` and switching *Voorbereiden* <-> *Apparaat* recovered cleanly without duplicate connections or a locked stream slot.
+- `[PASS]` **6. Error Handling & Concurrent Client:** Unreachable IP / unresolvable `.local` host and concurrent Creality Print/Cloud session surfaced clear, non-looping UI errors without freezing OrcaSlicer or uncaught exceptions.
+
+
 
 
 
