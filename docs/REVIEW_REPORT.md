@@ -33,12 +33,13 @@ Cross-checked verbatim against OrcaSlicer `v2.5.4` C++ sources, official OrcaSli
 - **`[MEDIUM-2]`** Added `TestVerifierHttpServer` covering `GET /`, 404, HTML escaping, `/api/offer` happy path, upstream 502/504, 415 non-JSON, 400 malformed/oversized, and raw TCP premature-EOF truncation.
 - **`[LOW-1..5]`** Handled bare `\r` EOLs in `rewrite_mdns_candidates`, rejected multicast/reserved LAN IPs, rejected `0.0.0.0` and numeric-TLD typos in `validate_host`, enforced `Content-Type: application/json` on `/api/offer`, and added docstrings to all `test_*` methods.
 
-### Re-Audit — **`PASS` (Code Audit)** (`BLOCKER: 0`, `HIGH: 0`, `MEDIUM: 0`, `LOW: 0`)
+### Re-Audit & Live Verification — **`PASS`** (`BLOCKER: 0`, `HIGH: 0`, `MEDIUM: 0`, `LOW: 0`)
 - Automated unit tests: **19/19 OK** (`python -m unittest discover -s tests -v`).
+- Live K2 Pro verification: Confirmed live moving H.264 WebRTC video stream in browser via local stdlib proxy (`POST /call/webrtc_local` -> `200 OK`, SDP answer `a=ssrc:1 cname:pear`).
 - Checklist:
   - `[PASS]` LAN-IP detection with VPN/Docker/VirtualBox adapters active (UDP route lookup + safety filters)
   - `[PASS]` mDNS `.local` candidate rewriter strictly scoped to field index 4 of `a=candidate:`
   - `[PASS]` Timeout (5s), busy-stream errors, and thread/JS lifecycle cleanup
   - `[PASS]` Zero real personal IPs, usernames, or local paths in repo sources
-  - `[PENDING USER LIVE TEST]` Live moving video confirmation in browser against real K2 Pro
+  - `[PASS]` User confirmed live moving video stream from K2 Pro in browser
 
