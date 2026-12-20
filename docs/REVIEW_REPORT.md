@@ -20,3 +20,25 @@ Cross-checked verbatim against OrcaSlicer `v2.5.4` C++ sources, official OrcaSli
 ### Re-Audit — **`PASS`** (`BLOCKER: 0`, `HIGH: 0`, `MEDIUM: 0`, `LOW: 0`)
 - All 7 findings verified resolved against `v2.5.4` sources and CPython `http.client` audit event order.
 - Privacy check: **PASS** (zero personal IPs, usernames, or local filesystem paths).
+
+---
+
+## Validatieronde 1 — Standalone Protocol Verifier (`tests/test_k2_webrtc.py`, `tests/test_protocol_unit.py`)
+
+### Initial Audit — `FAIL` (`BLOCKER: 1`, `HIGH: 2`, `MEDIUM: 2`, `LOW: 5`)
+- **`[BLOCKER-1]`** Privacy test embedded real personal LAN IPs via string concatenation. Replaced with an IPv4 placeholder allowlist (`_SAFE_IPV4_NETWORKS`) and generic user-path regex (`_LOCAL_USER_PATH_RE`).
+- **`[HIGH-1]`** `VerifierRequestHandler` lacked a per-connection socket timeout, truncated-body check (`len(raw_body) != content_length`), and `BrokenPipeError`/`TimeoutError` handling. Fixed in `setup()`, `do_POST()`, and `_send_bytes()`.
+- **`[HIGH-2]`** Browser JS lacked `AbortController` cancellation for ICE gathering timers and in-flight `/api/offer` requests, terminal `failed` peer cleanup, post-`setRemoteDescription` sequence guard, and `beforeunload`/`pagehide` sequence bump. All fixed.
+- **`[MEDIUM-1]`** `decode_creality_answer` now strips embedded `\r`/`\n` line wraps before strict Base64 decoding (matching Go's `base64.StdEncoding`).
+- **`[MEDIUM-2]`** Added `TestVerifierHttpServer` covering `GET /`, 404, HTML escaping, `/api/offer` happy path, upstream 502/504, 415 non-JSON, 400 malformed/oversized, and raw TCP premature-EOF truncation.
+- **`[LOW-1..5]`** Handled bare `\r` EOLs in `rewrite_mdns_candidates`, rejected multicast/reserved LAN IPs, rejected `0.0.0.0` and numeric-TLD typos in `validate_host`, enforced `Content-Type: application/json` on `/api/offer`, and added docstrings to all `test_*` methods.
+
+### Re-Audit — **`PASS` (Code Audit)** (`BLOCKER: 0`, `HIGH: 0`, `MEDIUM: 0`, `LOW: 0`)
+- Automated unit tests: **19/19 OK** (`python -m unittest discover -s tests -v`).
+- Checklist:
+  - `[PASS]` LAN-IP detection with VPN/Docker/VirtualBox adapters active (UDP route lookup + safety filters)
+  - `[PASS]` mDNS `.local` candidate rewriter strictly scoped to field index 4 of `a=candidate:`
+  - `[PASS]` Timeout (5s), busy-stream errors, and thread/JS lifecycle cleanup
+  - `[PASS]` Zero real personal IPs, usernames, or local paths in repo sources
+  - `[PENDING USER LIVE TEST]` Live moving video confirmation in browser against real K2 Pro
+
