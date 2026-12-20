@@ -121,6 +121,7 @@ Then open `http://127.0.0.1:8765/` in your browser.
 orca-k2pro-camera/
 ├── k2pro_camera_plugin.py        # Standalone single-file OrcaSlicer plugin
 ├── tests/
+│   ├── __init__.py               # Test package marker
 │   ├── test_k2_webrtc.py         # Standalone Round 1 live protocol verifier
 │   ├── test_protocol_unit.py     # Protocol unit tests (mDNS, Base64, HTTP, proxy)
 │   └── test_plugin_harness.py    # 7-part OrcaSlicer plugin harness & isolation tests
