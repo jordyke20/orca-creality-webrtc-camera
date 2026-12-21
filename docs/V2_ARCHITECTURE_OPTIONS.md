@@ -1,6 +1,6 @@
 # Architecture Options & API Verification (`V2_ARCHITECTURE_OPTIONS.md`)
 
-This document records the **source-verified OrcaSlicer `v2.5.4` API research** and architectural trade-offs for the next iteration of `orca-k2pro-camera`:
+This document records the **source-verified OrcaSlicer `v2.5.4` API research** and architectural trade-offs for `orca-creality-webrtc-camera`:
 1. Automatic printer host (`print_host`) detection (single- and multi-printer),
 2. Integration into OrcaSlicer's standard **Device** tab without breaking Klipper/Moonraker G-code upload & print,
 3. Broadening support across the Creality `webrtc_local` family (K2, K2 Pro, K2 Plus, Creality Hi, experimental K1C 2025), and

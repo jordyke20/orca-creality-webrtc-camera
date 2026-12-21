@@ -1,6 +1,6 @@
 # Technical Specification Contract (`SPEC_CONTRACT.md`)
 
-This document records the **source-verified technical contract** for the `orca-k2pro-camera` OrcaSlicer Python plugin. Every API symbol, metadata field, bridge call, audit-hook rule, threading constraint, and Creality K2 Pro WebRTC signaling detail listed here has been verified verbatim against the official `OrcaSlicer` (`v2.5.4` tag + official wiki) and `AlexxIT/go2rtc` (`master`) source repositories prior to writing any code.
+This document records the **source-verified technical contract** for the `orca-creality-webrtc-camera` OrcaSlicer Python plugin. Every API symbol, metadata field, bridge call, audit-hook rule, threading constraint, and Creality K2 Pro WebRTC signaling detail listed here has been verified verbatim against the official `OrcaSlicer` (`v2.5.4` tag + official wiki) and `AlexxIT/go2rtc` (`master`) source repositories prior to writing any code.
 
 ---
 

@@ -215,7 +215,7 @@ python tests/test_v2_device_ui_poc.py --ip 192.168.1.50:4408 --port 18408
 ## Repository Structure
 
 ```text
-orca-k2pro-camera/
+orca-creality-webrtc-camera/
 ├── .github/
 │   └── ISSUE_TEMPLATE/
 │       ├── bug_report.yml              # Bug report form (OS, OrcaSlicer, logs)

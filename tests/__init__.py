@@ -1,1 +1,1 @@
-"""Test suite for orca-k2pro-camera."""
+"""Test suite for orca-creality-webrtc-camera."""
