@@ -732,7 +732,7 @@ def build_device_ui_poc_html(
     target: ResolvedTarget | None,
     error_message: str | None,
 ) -> str:
-    """Render a minimal Device-UI PoC page embedding Fluidd + WebRTC camera."""
+    """Render a minimal Device-UI verifier page embedding Fluidd + WebRTC camera."""
     safe_token = _safe_js_json(session_token)
     safe_has_target = _safe_js_json(target is not None)
     safe_fluidd = html.escape(target.fluidd_url if target else "about:blank", quote=True)
@@ -1288,12 +1288,12 @@ def main(argv: list[str] | None = None) -> int:
 
     server, err = start_device_ui_server(
         args.port,
-        active_snapshot=ActivePrinterSnapshot(raw_print_host=args.ip, printer_label="PoC Printer"),
+        active_snapshot=ActivePrinterSnapshot(raw_print_host=args.ip, printer_label="Test Printer"),
     )
     if server is None:
         LOGGER.error("%s", err)
         return 2
-    LOGGER.info("Device-UI PoC listening on http://127.0.0.1:%d/", server.server_port)
+    LOGGER.info("Device-UI verifier listening on http://127.0.0.1:%d/", server.server_port)
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

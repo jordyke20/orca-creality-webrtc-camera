@@ -133,7 +133,7 @@ def _build_mock_orca(
 
         def save_config(self, json_str: str) -> None:
             self._config_json = json_str
-            self._config_version = "2.0.0"
+            self._config_version = "2.0.1"
 
         def post_message(self, data: Any) -> None:
             self.posted_messages.append(data)
