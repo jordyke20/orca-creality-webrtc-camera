@@ -1,4 +1,4 @@
-"""Comprehensive 7-part test harness for standalone creality_webrtc_camera_plugin.py (v2.0.0)."""
+"""Comprehensive 7-part test harness for standalone creality_webrtc_camera_plugin.py (v2.0.1)."""
 
 from __future__ import annotations
 
@@ -391,7 +391,7 @@ class TestPluginHarness(unittest.TestCase):
             cap._config_json = json.dumps({"device_ui_enabled": False})
             html_out = cap.get_ui()
             self.assertIn("<!DOCTYPE html>", html_out)
-            self.assertEqual(module.PLUGIN_VERSION, "2.0.0")
+            self.assertEqual(module.PLUGIN_VERSION, "2.0.1")
             cap.on_unload()
 
     def test_3_pep723_metadata_matches_v254_parser_and_contract(self) -> None:
@@ -421,7 +421,7 @@ class TestPluginHarness(unittest.TestCase):
         self.assertEqual(meta.get("dependencies"), [])
         plugin_meta = meta["tool"]["orcaslicer"]["plugin"]
         self.assertEqual(plugin_meta["name"], "Creality WebRTC Camera (K2 / Hi)")
-        self.assertEqual(plugin_meta["version"], "2.0.0")
+        self.assertEqual(plugin_meta["version"], "2.0.1")
         self.assertTrue(plugin_meta["description"].strip())
         self.assertTrue(plugin_meta["author"].strip())
 
@@ -900,6 +900,13 @@ class TestPluginHarness(unittest.TestCase):
                     session_token="</script><img src=x>" if ui_mode == "device_ui" else "",
                     initial_state={"ok": False, "configured": False} if ui_mode == "device_ui" else None,
                 )
+                self.assertIn('<html lang="en">', html_doc)
+                self.assertIn(">Reconnect<", html_doc)
+                self.assertIn(">Reload Fluidd<", html_doc)
+                self.assertIn(">Hide camera<", html_doc)
+                self.assertIn("Show camera", html_doc)
+                self.assertIn("Permission required", html_doc)
+                self.assertNotIn('lang="nl"', html_doc)
                 self.assertNotIn('target="_blank"', html_doc)
                 self.assertNotIn(".innerHTML", html_doc)
                 self.assertNotIn("</script><img", html_doc)

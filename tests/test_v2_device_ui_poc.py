@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Round 1 Proof-of-Concept for v2.0.0 auto-host parsing and 127.0.0.1 Device-UI.
+"""Standalone verifier for auto-host parsing and the 127.0.0.1 Device-UI server.
 
 Verifies in isolation (before touching the main plugin):
 1. Strict normalization/sanitization of OrcaSlicer ``print_host`` notations
@@ -390,12 +390,12 @@ def resolve_target_host(
         try:
             parsed = parse_printer_host(query_host)
         except ValueError as exc:
-            return None, f"Ongeldige ?host= parameter: {exc}"
+            return None, f"Invalid ?host= parameter: {exc}"
         if not is_ssrf_safe_query_host(parsed.host, allowed_exact_hosts=allowed_exact):
             return (
                 None,
-                f"Host {parsed.host!r} geblokkeerd door LAN-beveiligingsbeleid "
-                "(alleen privé LAN-IP's, .local of geconfigureerde printer-hosts toegestaan).",
+                f"Host {parsed.host!r} blocked by LAN security policy "
+                "(only private LAN IPs, .local, or configured printer hosts are allowed).",
             )
         allowed_exact_lower = {h.lower() for h in allowed_exact}
         return (
@@ -415,7 +415,7 @@ def resolve_target_host(
         try:
             parsed = parse_printer_host(config_printer_ip)
         except ValueError as exc:
-            return None, f"Ongeldig printer_ip in Config: {exc}"
+            return None, f"Invalid printer_ip in Config: {exc}"
         return (
             ResolvedTarget(
                 host=parsed.host,
@@ -433,7 +433,7 @@ def resolve_target_host(
         try:
             parsed = parse_printer_host(raw_auto)
         except ValueError as exc:
-            return None, f"Actieve OrcaSlicer print_host is ongeldig: {exc}"
+            return None, f"Active OrcaSlicer print_host is invalid: {exc}"
         return (
             ResolvedTarget(
                 host=parsed.host,
@@ -496,15 +496,15 @@ def resolve_ipv4_for_route(host: str, port: int = DEFAULT_CAMERA_PORT) -> str:
         raise
     except OSError as exc:
         raise HostResolutionError(
-            f"Kan printer-hostnaam {host!r} niet resolven naar IPv4 via mDNS/DNS ({exc}). "
-            "Controleer of de printer aan staat of gebruik het vaste LAN-IPv4-adres."
+            f"Could not resolve printer hostname {host!r} to IPv4 via mDNS/DNS ({exc}). "
+            "Verify the printer is powered on or use its static LAN IPv4 address."
         ) from exc
 
     for _, _, _, _, sockaddr in infos:
         if sockaddr and sockaddr[0]:
             return str(sockaddr[0])
     raise HostResolutionError(
-        f"Geen IPv4-adres gevonden voor printer-hostnaam {host!r}."
+        f"No IPv4 address found for printer hostname {host!r}."
     )
 
 
@@ -618,7 +618,7 @@ def exchange_creality_sdp(
                     is_private_peer = False
             if not is_private_peer:
                 raise CrealitySignalingError(
-                    f"Target {target.host!r} resolved buiten het RFC 1918 LAN ({peer_ip!r}).",
+                    f"Target {target.host!r} resolved outside the private RFC 1918 LAN ({peer_ip!r}).",
                     code="ssrf_blocked",
                     status_code=403,
                 )
@@ -654,19 +654,19 @@ def exchange_creality_sdp(
         raise
     except socket.gaierror as exc:
         raise CrealitySignalingError(
-            f"Kan printer-hostnaam {target.host!r} niet resolven via mDNS/DNS ({exc}).",
+            f"Could not resolve printer hostname {target.host!r} via mDNS/DNS ({exc}).",
             code="dns_error",
             status_code=502,
         ) from exc
     except TimeoutError as exc:
         raise CrealitySignalingError(
-            f"Time-out na {timeout:.1f}s bij verbinden met {target.host}:{target.camera_port}.",
+            f"Timed out after {timeout:.1f}s connecting to {target.host}:{target.camera_port}.",
             code="timeout",
             status_code=504,
         ) from exc
     except (OSError, http.client.HTTPException) as exc:
         raise CrealitySignalingError(
-            f"Kan printer niet bereiken op {target.host}:{target.camera_port}: {exc}",
+            f"Could not reach printer at {target.host}:{target.camera_port}: {exc}",
             code="unreachable",
             status_code=502,
         ) from exc
@@ -685,7 +685,7 @@ def exchange_creality_sdp(
     stripped = raw_body.strip()
     if not stripped:
         raise CrealitySignalingError(
-            "Leeg antwoord van printer; mogelijk is de camerastream bezet.",
+            "Empty response from printer; camera stream may already be in use.",
             code="busy",
             status_code=502,
         )
@@ -694,7 +694,7 @@ def exchange_creality_sdp(
         payload: Any = json.loads(decoded.decode("utf-8"))
     except (binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise CrealitySignalingError(
-            f"Ongeldig Base64/JSON camera-antwoord: {exc}",
+            f"Invalid Base64/JSON camera response: {exc}",
             code="invalid_response",
             status_code=502,
         ) from exc
@@ -702,7 +702,7 @@ def exchange_creality_sdp(
     sdp = payload.get("sdp") if isinstance(payload, dict) else None
     if not isinstance(sdp, str) or not sdp.strip().startswith("v=0"):
         raise CrealitySignalingError(
-            "Geen geldige SDP ontvangen; camera mogelijk bezet door Creality Print/Cloud.",
+            "No valid SDP received; camera may be in use by Creality Print/Cloud.",
             code="busy",
             status_code=502,
         )
@@ -741,10 +741,10 @@ def build_device_ui_poc_html(
         quote=True,
     )
     return f"""<!DOCTYPE html>
-<html lang="nl">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Creality Device UI PoC ({safe_title})</title>
+  <title>Creality Device UI Verifier ({safe_title})</title>
   <style>
     html, body {{ margin: 0; height: 100%; background: #14161a; color: #e6e9ef; font-family: system-ui, sans-serif; }}
     .wrap {{ display: flex; height: 100%; }}
@@ -760,7 +760,7 @@ def build_device_ui_poc_html(
     <div class="cam">
       <div class="bar">
         <span id="status">{safe_title}</span>
-        <button id="btn-reconnect" type="button">Herverbind</button>
+        <button id="btn-reconnect" type="button">Reconnect</button>
       </div>
       <video id="video" autoplay playsinline muted controls></video>
     </div>
@@ -833,7 +833,7 @@ def build_device_ui_poc_html(
         if (gen !== connectGen || activePc !== pc) return;
         if (resp.status === 403 && data.code === "permission_required") {{
           permissionPaused = true;
-          statusEl.textContent = data.error || "Klik op Ja in OrcaSlicer en daarna op Herverbind.";
+          statusEl.textContent = data.error || "Click Yes in OrcaSlicer, then click Reconnect.";
           cleanup();
           return;
         }}
@@ -841,7 +841,7 @@ def build_device_ui_poc_html(
         await pc.setRemoteDescription({{ type: "answer", sdp: data.sdp }});
       }} catch (err) {{
         if (gen !== connectGen || activePc !== pc) return;
-        statusEl.textContent = "Fout: " + (err && err.message ? err.message : String(err));
+        statusEl.textContent = "Error: " + (err && err.message ? err.message : String(err));
         cleanup();
       }}
     }}
@@ -1065,7 +1065,7 @@ class DeviceUIRequestHandler(BaseHTTPRequestHandler):
         if not values:
             return None, None
         if len(values) > 1:
-            return None, "Meerdere ?host= parameters zijn niet toegestaan."
+            return None, "Multiple ?host= parameters are not allowed."
         cleaned = values[0].strip()
         return (cleaned or None), None
 
@@ -1199,7 +1199,7 @@ class DeviceUIRequestHandler(BaseHTTPRequestHandler):
                 {
                     "ok": False,
                     "code": "busy_local",
-                    "error": "Te veel gelijktijdige cameraverbindingen; probeer opnieuw.",
+                    "error": "Too many concurrent camera connections; please try again.",
                 },
             )
             return
@@ -1214,8 +1214,8 @@ class DeviceUIRequestHandler(BaseHTTPRequestHandler):
                     "ok": False,
                     "code": "permission_required",
                     "error": (
-                        "OrcaSlicer vraagt toestemming voor verbinding met de printer. "
-                        "Klik op 'Ja' in OrcaSlicer en daarna op 'Herverbind'."
+                        "OrcaSlicer is requesting permission to connect to the printer. "
+                        "Click 'Yes' in OrcaSlicer, then click 'Reconnect'."
                     ),
                 },
             )
@@ -1253,8 +1253,8 @@ def start_device_ui_server(
     except OSError as exc:
         return (
             None,
-            f"Kon lokale Device-UI server op 127.0.0.1:{port} niet starten ({exc}). "
-            "Mogelijk is deze poort al in gebruik; kies een andere device_ui_port in Config.",
+            f"Could not start local Device-UI server on 127.0.0.1:{port} ({exc}). "
+            "This port may already be in use; choose another device_ui_port in Config.",
         )
     except ValueError as exc:
         return None, str(exc)
@@ -1270,9 +1270,9 @@ def start_device_ui_server(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the Round 1 Device-UI PoC server locally on ``127.0.0.1``."""
+    """Run the standalone Device-UI verifier server locally on ``127.0.0.1``."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    parser = argparse.ArgumentParser(description="Round 1 Creality Device-UI PoC server.")
+    parser = argparse.ArgumentParser(description="Standalone Creality Device-UI verifier server.")
     parser.add_argument(
         "--ip",
         default=os.environ.get("K2_PRINTER_IP", ""),

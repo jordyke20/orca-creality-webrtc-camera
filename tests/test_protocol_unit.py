@@ -1,4 +1,4 @@
-"""Unit tests for the Round 1 Creality K2 Pro WebRTC signaling protocol."""
+"""Unit tests for the Creality local WebRTC signaling protocol."""
 
 from __future__ import annotations
 

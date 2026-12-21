@@ -1,0 +1,94 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in the Creality WebRTC Camera plugin
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill out the details below so we can reproduce and diagnose it quickly.
+        Reminder: redact any private API keys or personal details before submitting.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (AppImage / Flatpak / Native)
+    validations:
+      required: true
+
+  - type: input
+    id: orcaslicer_version
+    attributes:
+      label: OrcaSlicer Version
+      placeholder: "e.g. 2.5.4"
+    validations:
+      required: true
+
+  - type: input
+    id: plugin_version
+    attributes:
+      label: Plugin Version
+      placeholder: "e.g. 2.0.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: printer_model
+    attributes:
+      label: Printer Model
+      options:
+        - Creality K2 Pro
+        - Creality K2
+        - Creality K2 Plus / K2 Plus Combo
+        - Creality Hi / Hi Combo
+        - Creality K1C (2025 revision)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: firmware_version
+    attributes:
+      label: Printer Firmware Version
+      placeholder: "e.g. 1.1.x.x (stock, non-rooted)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ui_mode
+    attributes:
+      label: Mode Used
+      options:
+        - Standard Device tab (http://127.0.0.1:18408/)
+        - Standard Device tab with ?host= override
+        - Optional Pages tab (Creality Camera)
+        - Both Device tab and Pages tab
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened & Steps to Reproduce
+      description: Describe what you expected vs. what actually occurred.
+      placeholder: |
+        1. Installed creality_webrtc_camera_plugin.py ...
+        2. Opened Device tab ...
+        3. Saw error banner: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics_logs
+    attributes:
+      label: OrcaSlicer Diagnostics & python_*.log Output
+      description: Copy relevant output from File -> Plugins -> Diagnostics and data_dir()/log/python_*.log (redact sensitive values).
+      render: text
+    validations:
+      required: true

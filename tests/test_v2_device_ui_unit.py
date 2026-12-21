@@ -1,4 +1,4 @@
-"""Unit tests for Round 1 v2.0.0 auto-host parsing, .local resolution, and Device-UI server."""
+"""Unit tests for auto-host parsing, .local resolution, and the 127.0.0.1 Device-UI server."""
 
 from __future__ import annotations
 

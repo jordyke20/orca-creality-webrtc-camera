@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone Creality K2 Pro local WebRTC signaling verifier (Round 1).
+"""Standalone Creality local WebRTC signaling verifier.
 
 Serves a minimal local web page on ``127.0.0.1`` and proxies WebRTC SDP
 offer/answer signaling to a Creality K2 Pro printer over HTTP on port 8000
@@ -482,7 +482,7 @@ def build_test_page_html(printer_ip: str, camera_port: int) -> str:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>K2 Pro WebRTC Protocol Verifier (Round 1)</title>
+  <title>Creality WebRTC Protocol Verifier</title>
   <style>
     :root {{
       color-scheme: dark;

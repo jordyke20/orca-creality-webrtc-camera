@@ -1,0 +1,88 @@
+name: Hardware & OS Compatibility Report
+description: Share test results for Creality K2, K2 Plus, Creality Hi, K1C (2025), or macOS/Linux
+title: "[Compatibility]: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Help expand the verified compatibility matrix! Share your real-world test results for additional Creality WebRTC printers or macOS/Linux WebKit platforms.
+
+  - type: dropdown
+    id: printer_model
+    attributes:
+      label: Printer Model
+      options:
+        - Creality K2
+        - Creality K2 Pro
+        - Creality K2 Plus / K2 Plus Combo
+        - Creality Hi / Hi Combo
+        - Creality K1C (2025 revision)
+        - Other Creality WebRTC printer
+    validations:
+      required: true
+
+  - type: input
+    id: firmware_version
+    attributes:
+      label: Printer Firmware Version
+      placeholder: "e.g. 1.1.x.x (stock or rooted)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System & WebView
+      options:
+        - Windows 11 (WebView2)
+        - Windows 10 (WebView2)
+        - macOS (WebKit)
+        - Linux (WebKitGTK)
+    validations:
+      required: true
+
+  - type: input
+    id: orcaslicer_version
+    attributes:
+      label: OrcaSlicer Version
+      placeholder: "e.g. 2.5.4"
+    validations:
+      required: true
+
+  - type: input
+    id: plugin_version
+    attributes:
+      label: Plugin Version
+      placeholder: "e.g. 2.0.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: Overall Result
+      options:
+        - Works (Fluidd + live WebRTC video)
+        - Partial (Fluidd works, camera fails or freezes)
+        - Does not work
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: tested_features
+    attributes:
+      label: What Did You Test?
+      options:
+        - label: Standard Device tab (http://127.0.0.1:18408/)
+        - label: Optional Pages tab (Creality Camera)
+        - label: Auto printer_ip detection from OrcaSlicer preset
+        - label: mDNS .local hostname (e.g. creality-hi.local:4408)
+        - label: Native Klipper/Moonraker G-code upload & print still works
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes, Config Overrides & Logs
+      description: Mention any non-default ports/paths (fluidd_port, camera_port, webrtc_path) or error details from Diagnostics / python_*.log.
+      placeholder: "Everything worked out of the box with default ports (4408 / 8000)..."

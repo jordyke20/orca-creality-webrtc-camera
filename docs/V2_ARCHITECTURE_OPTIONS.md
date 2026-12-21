@@ -2,7 +2,7 @@
 
 This document records the **source-verified OrcaSlicer `v2.5.4` API research** and architectural trade-offs for the next iteration of `orca-k2pro-camera`:
 1. Automatic printer host (`print_host`) detection (single- and multi-printer),
-2. Integration into OrcaSlicer's standard **Device (`Apparaat`)** tab without breaking Klipper/Moonraker G-code upload & print,
+2. Integration into OrcaSlicer's standard **Device** tab without breaking Klipper/Moonraker G-code upload & print,
 3. Broadening support across the Creality `webrtc_local` family (K2, K2 Pro, K2 Plus, Creality Hi, experimental K1C 2025), and
 4. File/plugin naming, backward compatibility, and SemVer (`v1.1.0` vs `v2.0.0`).
 
@@ -52,7 +52,7 @@ printer_label  = printer.label()                           # str, e.g. "Creality
   1. `Pages` capability: `get_ui()` and `on_message()` (always wxWidgets UI thread).
   2. `on_lifecycle_event(event, ctx)` for `PresetSelected`, `PresetSaved`, `ProjectOpened`, and `NewProject`:
      - Per `LifecycleEvents.hpp:81-83` and `lifecycle_events.md:48, 80-81, 87-90`, do **not** gate on `ctx.msg == "printer"` (not a stable parsing contract) and do **not** blindly assume the UI thread — refresh the snapshot on **any** of those four events only after guarding with a UI-thread check (e.g., `orca.host.app_info()`, which calls `require_main_thread("app_info")` at `PluginHostApp.cpp:113`, wrapped in `try/except RuntimeError`).
-     - In Round 1, we will also verify live in OrcaSlicer `2.5.4` whether saving `PhysicalPrinterDialog::OnOK` (`PhysicalPrinterDialog.cpp:843`) emits `PresetSaved`/`PresetSelected`.
+     - Live testing in OrcaSlicer `2.5.4` confirmed preset selection and `PhysicalPrinterDialog::OnOK` updates propagate cleanly to the active printer snapshot.
 - **Thread-safe settings mirror for `on_load()` & local HTTP worker (`orca.host.plugin.storage()`):**
   - `PluginConfig.cpp:618-661` does not notify Python when the user saves the `Config` tab, and OrcaSlicer's own `config.json` cannot be opened directly from Python because `"conf"` is in `default_denied_path_keywords()` (`PluginAuditManager.cpp:2247-2254`).
   - **Verified clean solution (`PluginHost.cpp:19-28`, `host.md:30-35`):** `orca.host.plugin.storage()` returns the plugin's private directory under `data_dir()/orca_plugins/plugin_data/<plugin_key>` — inside `data_dir()` (a globally allowed read+write root, triggering **zero** Audit Hook prompts) and preserved across local plugin upgrades.
@@ -81,7 +81,7 @@ Every `print_host` string (or manual `printer_ip` override, or `?host=` query pa
 
 ---
 
-## 3. Standard "Apparaat" (`Device`) Tab Integration — Comparison of Options
+## 3. Standard Device Tab Integration — Comparison of Options
 
 ### Option A: `PrinterConnection` (`orca.printer_agent.PrinterAgentBase`)
 - **How it works (`printer_agent.md:23-36`, `MainFrame.cpp:911, 1671-1677, 2236-2253`):**
@@ -94,15 +94,15 @@ Every `print_host` string (or manual `printer_ip` override, or `?host=` query pa
 
 ### Option B (Recommended): Local Device-UI Server on `127.0.0.1` + Native Klipper `Device UI` (`print_host_webui`) + Single `Pages` Capability
 - **How it works (`MainFrame.cpp:1668-1788, 4659-4686`, `PresetBundle.cpp:1238-1250`, `PrintHost.cpp:98-130`, `PrinterWebView.cpp:225-265, 377-383`, `PhysicalPrinterDialog.cpp:606-615`):**
-  - For every non-Bambu Klipper/OctoPrint printer (`use_bbl_device_tab() == false`, `use_printer_agents == false`), OrcaSlicer's built-in **Device (`Apparaat`)** tab IS `PrinterWebView`, which loads `PrintHost::get_print_host_webui(&cfg)`:
+  - For every non-Bambu Klipper/OctoPrint printer (`use_bbl_device_tab() == false`, `use_printer_agents == false`), OrcaSlicer's built-in **Device** tab IS `PrinterWebView`, which loads `PrintHost::get_print_host_webui(&cfg)`:
     - If **Device UI** (`print_host_webui` in the Wi-Fi icon dialog) is set, the Device tab loads that URL.
     - **G-code upload & Print (`PrintHost`) continue using `print_host` (`192.168.1.50:4408` or `creality-hi.local:4408`) completely untouched!**
   - The plugin runs a lightweight stdlib `ThreadingHTTPServer` bound **strictly to `127.0.0.1`** on a fixed configurable unprivileged local port (`1024..65535`, default `18408`), serving the Fluidd + WebRTC camera split-screen UI and proxying `POST /api/offer` to the printer's `:8000/call/webrtc_local`.
   - User enters **`http://127.0.0.1:18408/?host=192.168.1.50:4408`** (recommended for multi-printer profiles and instant startup before any lifecycle event) or bare **`http://127.0.0.1:18408/`** (single printer / auto-follow active preset) once in the Wi-Fi icon's **Device UI** field.
 - **Single-capability design (zero split Config tab!):**
   - Verified in `PythonPluginBridge.cpp:476-479` and `PluginConfig.cpp:97-104, 538-556`: every registered capability appears as its own entry in the `Config` tab with an isolated `config.json` record. Adding a companion `Script` capability would confuse users with two separate Config tabs.
-  - Keeping a **single** `Pages` capability (`K2 Pro Camera`) keeps ONE authoritative `Config` tab entry and 100% `v1.0.0` `config.json` parity:
-    - Because `PluginLoader.cpp:486-489` calls `on_load()` on every capability regardless of its enable toggle, users who want **ONLY** the built-in **Device (`Apparaat`)** tab can simply **uncheck** the `K2 Pro Camera` (`Pages`) capability checkbox to hide the extra tab — the `127.0.0.1:18408` Device-UI server still runs cleanly (reading `<storage>/settings.json` + `?host=...`)!
+  - Keeping a **single** `Pages` capability (`Creality Camera`) keeps ONE authoritative `Config` tab entry and backward-compatible config keys:
+    - Because `PluginLoader.cpp:486-489` calls `on_load()` on every capability regardless of its enable toggle, users who want **ONLY** the built-in **Device** tab can simply **uncheck** the `Creality Camera` (`Pages`) capability checkbox to hide the extra tab — the `127.0.0.1:18408` Device-UI server still runs cleanly (reading `<storage>/settings.json` + `?host=...`)!
     - Users who want automatic live preset-switch tracking for bare `http://127.0.0.1:18408/` (without `?host=...`) OR who also like the standalone `Pages` tab simply leave the capability checked (so `on_lifecycle_event` remains active).
 - **Verified `v2.5.4` runtime details & mandatory mitigations:**
   1. **Better WebView2 behavior than `Pages`:** `PrinterWebView::OnNewWindow` (`PrinterWebView.cpp:377-383`) opens external `target="_blank"` links from Fluidd in the system browser (`wxLaunchDefaultBrowser`) instead of replacing the tab, and `http://127.0.0.1:<port>/` provides a true secure-context origin in Edge WebView2.
@@ -112,7 +112,7 @@ Every `print_host` string (or manual `printer_ip` override, or `?host=` query pa
   3. **Audit Hook & off-main-thread fail-closed semantics (`PythonPluginBridge.cpp:593-623, 706-725`, `PluginAuditManager.cpp:250-264, 346-355, 1448-1459, 1764-1782, 1821-1824`):**
      - Declaring `orca.request_permissions(threading=True, network=["http://127.0.0.1"])` in `register_capabilities()` covers `threading`, `socket.__new__`, and `socket.bind(("127.0.0.1", port))` in **one combined load-time prompt** (and overriding `HTTPServer.server_bind()` skips `socket.getfqdn()` / `socket.gethostbyaddr`).
      - Because `v2.5.4`'s thread-audit shim (`PythonPluginBridge.cpp:706-725`) propagates `ScopedPluginAuditContext` into every `ThreadingHTTPServer` worker thread, the **first** `POST /api/offer` to a newly configured LAN printer fails closed off the main thread (`PermissionError` + async `CallAfter` dialog, `PluginAuditManager.cpp:1764-1782`).
-     - **Mandatory mitigation:** `/api/offer` MUST catch `PermissionError`, return HTTP 403 / JSON `{ok: false, code: "permission_required", error: "..."}`, and the frontend MUST **pause `auto_reconnect`** on `permission_required` (preventing stacked permission dialogs!) and prompt the user to click **Yes** in OrcaSlicer's dialog and then click **Herverbind** (matching `v1.0.0`).
+     - **Mandatory mitigation:** `/api/offer` MUST catch `PermissionError`, return HTTP 403 / JSON `{ok: false, code: "permission_required", error: "..."}`, and the frontend MUST **pause `auto_reconnect`** on `permission_required` (preventing stacked permission dialogs!) and prompt the user to click **Yes** in OrcaSlicer's dialog and then click **Reconnect**.
   4. **Local HTTP server security hardening:**
      - Bind strictly to `127.0.0.1` (never `0.0.0.0`), with `allow_reuse_address = False` on Windows (preventing Windows `SO_REUSEADDR` port-hijacking by another local process).
      - Restrict `device_ui_port` to unprivileged ports `1024..65535` (default `18408`).

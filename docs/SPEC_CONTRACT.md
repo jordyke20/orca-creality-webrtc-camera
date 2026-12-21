@@ -52,7 +52,7 @@ Verified verbatim against `src/slic3r/plugin/PluginFsUtils.cpp` (lines 548–643
   # name = "Creality WebRTC Camera (K2 / Hi)"
   # description = "..."
   # author = "..."
-  # version = "2.0.0"
+  # version = "2.0.1"
   # ///
   ```
 
@@ -145,11 +145,9 @@ Verified verbatim against `v2.5.4` (superseding outdated statements in `plugin_a
   - Moreover, once `conn.connect()` succeeds, `conn.sock.getsockname()[0]` yields the exact kernel-routed local LAN IPv4 address for mDNS `.local` rewriting **without opening a separate UDP socket** (reusing the already-open TCP connection for `conn.request("POST", "/call/webrtc_local", ...)`).
   - The signaling worker MUST explicitly catch `PermissionError` and return a clear, actionable UI status/message instructing the user to click **Yes** in the OrcaSlicer permission dialog and then click **Reconnect**.
 
-### 2.7 Windows WebView2 Hosting & Unverified Runtime Assumption
-- Verified in `WebPanel.cpp` / `WebHosting.hpp`: OrcaSlicer loads `Pages` HTML via `m_browser->SetPage(html, web_hosting::content_base_url())`. On Windows, `wxWebView` uses Microsoft Edge WebView2 (opaque origin on `SetPage`).
-- **Explicit risk to verify in Round 3 (no silent fallback allowed):**
-  - Whether Edge WebView2 inside OrcaSlicer `2.5.4` permits `new RTCPeerConnection()`, ICE gathering, and H.264 video playback inside a `SetPage` document, and whether `<iframe src="http://<printer_ip>:<fluidd_port>">` renders Fluidd cleanly without mixed-content or frame-policy blocks.
-  - If Windows WebView2 blocks direct WebRTC or iframe rendering, we MUST stop, report exact evidence (console/diagnostics/log), and ask the user for approval before implementing any fallback architecture.
+### 2.7 Windows WebView2 Hosting
+- Verified in `WebPanel.cpp` / `WebHosting.hpp`: OrcaSlicer loads `Pages` HTML via `m_browser->SetPage(html, web_hosting::content_base_url())`. On Windows 11, `wxWebView` uses Microsoft Edge WebView2 (opaque origin on `SetPage`).
+- Verified live on Windows 11 (Edge WebView2) + OrcaSlicer `2.5.4`: `new RTCPeerConnection()`, ICE gathering, H.264 video playback, and `<iframe src="http://<printer_host>:<fluidd_port>/">` work cleanly in both the `Pages` tab (`SetPage`) and the standard `Device` tab (`http://127.0.0.1:18408/`). macOS and Linux (WebKit) behavior has not yet been physically tested.
 
 ---
 
@@ -188,7 +186,7 @@ Verified verbatim against `AlexxIT/go2rtc` `internal/webrtc/client_creality.go` 
 - **Codec:** Printer answers with H.264 (`a=rtpmap:96 H264/90000` and `a=rtpmap:98 H264/90000`, `a=sendonly`, `a=setup:passive`, `a=ssrc:1 cname:pear`).
 - **`fixCrealitySDP` note (`client_creality.go:126-158`):**
   - `go2rtc` strips the first video format (`96`) from `m=video` along with its `a=fmtp:96`/`a=rtpmap:96` lines AND strips `a=fmtp:98 x-google-*` lines because Go's `pion/webrtc` `SetAnswer` layer rejects duplicate `a=fmtp:<pt>` lines for the same payload type (note: `pion/sdp`'s `UnmarshalString` itself succeeds).
-  - Chromium / Edge WebView2 (`libwebrtc`) natively accepts `x-google-*` fmtp attributes and multi-format H.264 answers. We will log the raw decoded answer SDP in Round 1 against the real K2 Pro to verify browser `setRemoteDescription()` compatibility directly; we do NOT strip codecs unless Round 1 proves Chromium rejects them.
+  - Chromium / Edge WebView2 (`libwebrtc`) natively accepts `x-google-*` fmtp attributes and multi-format H.264 answers; verified live against Creality K2 Pro hardware without stripping codecs.
 
 ### 3.4 LAN IP Detection & mDNS `.local` Rewriting
 - Modern browsers conceal the host LAN IP in SDP host candidates using mDNS hostnames (e.g., `a=candidate:... 12345678-abcd-ef01-2345-6789abcdef01.local 54321 typ host`).
@@ -202,7 +200,7 @@ Verified verbatim against `AlexxIT/go2rtc` `internal/webrtc/client_creality.go` 
   - Inspect **only** lines starting with `a=candidate:`.
   - Split the value after `a=candidate:` on single spaces. Require `len(fields) >= 8` and `fields[6].lower() == "typ"` (RFC 5245 / RFC 8839: `<foundation> <component> <transport> <priority> <connection-address> <port> typ <cand-type> ...`).
   - Replace **field index 4** (`<connection-address>`) with the validated IPv4 LAN IP **if and only if** field index 4 ends with `.local` (case-insensitive) and matches a valid mDNS hostname token (never touching `c=`, `o=`, `raddr`, or any non-candidate SDP line).
-  - Note on dual-stack Windows hosts: Chromium may emit both IPv4- and IPv6-backed `.local` host candidates; rewriting `.local` to the detected IPv4 LAN IP ensures the K2 Pro receives a reachable IPv4 host candidate (and we will verify ICE pairing behavior live in Round 1 and Round 3).
+  - Note on dual-stack Windows hosts: Chromium may emit both IPv4- and IPv6-backed `.local` host candidates; rewriting `.local` to the detected IPv4 LAN IP ensures the printer receives a reachable IPv4 host candidate (verified live on Windows 11 + K2 Pro).
 
 ---
 

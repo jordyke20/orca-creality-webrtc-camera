@@ -6,9 +6,9 @@
 # name = "Creality WebRTC Camera (K2 / Hi)"
 # description = "Shows Fluidd and the live local Creality WebRTC camera side-by-side in OrcaSlicer's Device tab (via 127.0.0.1) and an optional Pages tab, with automatic printer host detection and zero third-party dependencies."
 # author = "jordyke20"
-# version = "2.0.0"
+# version = "2.0.1"
 # ///
-"""Single-file OrcaSlicer plugin for Creality WebRTC Camera + Fluidd (v2.0.0).
+"""Single-file OrcaSlicer plugin for Creality WebRTC Camera + Fluidd (v2.0.1).
 
 Supports Creality printers using the local Fluidd (``:4408``) and WebRTC
 signaling (``:8000/call/webrtc_local``) stack — verified on Creality K2 Pro and
@@ -16,8 +16,8 @@ protocol-compatible with Creality K2, K2 Plus, and Creality Hi — without
 external helpers such as ``go2rtc`` and without rooting the printer.
 
 Provides two synchronized views powered by only the Python standard library:
-1. **OrcaSlicer Device ("Apparaat") tab** via a hardened ``127.0.0.1``-only
-   local HTTP server (default ``http://127.0.0.1:18408/``) configured once in
+1. **OrcaSlicer Device tab** via a hardened ``127.0.0.1``-only local HTTP
+   server (default ``http://127.0.0.1:18408/``) configured once in
    OrcaSlicer's Wi-Fi -> *Device UI* field, leaving native Klipper/Moonraker
    G-code upload and printing untouched. Supports multi-printer setups via
    auto-follow or explicit ``?host=<ip_or_local:port>`` query overrides.
@@ -52,7 +52,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import orca
 
-PLUGIN_VERSION: str = "2.0.0"
+PLUGIN_VERSION: str = "2.0.1"
 CAPABILITY_NAME: str = "Creality Camera"
 SETTINGS_MIRROR_FILENAME: str = "settings.json"
 
@@ -204,7 +204,7 @@ def validate_port(
 
     Args:
         raw_port: Raw port value from JSON config or host notation.
-        field_name: Setting name for clear Dutch error reporting.
+        field_name: Setting name for clear error reporting.
         min_port: Minimum permitted port number (inclusive).
         max_port: Maximum permitted port number (inclusive).
 
@@ -220,7 +220,7 @@ def validate_port(
         or not (min_port <= raw_port <= max_port)
     ):
         raise ValueError(
-            f"{field_name} moet een geheel getal tussen {min_port} en {max_port} zijn."
+            f"{field_name} must be an integer between {min_port} and {max_port}."
         )
     return raw_port
 
@@ -238,11 +238,11 @@ def validate_webrtc_path(raw_path: Any) -> str:
         ValueError: If invalid.
     """
     if not isinstance(raw_path, str):
-        raise ValueError("webrtc_path moet een tekstwaarde zijn (bijv. '/call/webrtc_local').")
+        raise ValueError("webrtc_path must be a string (e.g. '/call/webrtc_local').")
     cleaned = raw_path.strip()
     if not _WEBRTC_PATH_RE.fullmatch(cleaned) or ".." in cleaned or "//" in cleaned:
         raise ValueError(
-            "webrtc_path moet beginnen met '/' en mag alleen geldige URL-padtekens bevatten."
+            "webrtc_path must start with '/' and contain only valid URL path characters."
         )
     return cleaned
 
@@ -265,8 +265,8 @@ def validate_panel_width(raw_width: Any) -> int:
         or not (MIN_PANEL_WIDTH <= raw_width <= MAX_PANEL_WIDTH)
     ):
         raise ValueError(
-            f"camera_panel_width moet een geheel getal tussen {MIN_PANEL_WIDTH} "
-            f"en {MAX_PANEL_WIDTH} zijn."
+            f"camera_panel_width must be an integer between {MIN_PANEL_WIDTH} "
+            f"and {MAX_PANEL_WIDTH}."
         )
     return raw_width
 
@@ -285,7 +285,7 @@ def validate_bool(raw_value: Any, field_name: str) -> bool:
         ValueError: If ``raw_value`` is not strictly a ``bool``.
     """
     if not isinstance(raw_value, bool):
-        raise ValueError(f"{field_name} moet true of false zijn.")
+        raise ValueError(f"{field_name} must be true or false.")
     return raw_value
 
 
@@ -307,7 +307,7 @@ def validate_bare_host(raw_host: str) -> str:
     """
     cleaned = raw_host.strip()
     if not cleaned or len(cleaned) > 253:
-        raise ValueError("Printer-host moet 1 tot 253 tekens lang zijn.")
+        raise ValueError("Printer host must be between 1 and 253 characters.")
 
     try:
         ip_obj = ipaddress.IPv4Address(cleaned)
@@ -316,7 +316,7 @@ def validate_bare_host(raw_host: str) -> str:
 
     if ip_obj is not None:
         if ip_obj.is_unspecified or ip_obj.is_multicast or ip_obj.is_reserved:
-            raise ValueError(f"Ongeldig of onbruikbaar IPv4-adres: {cleaned!r}.")
+            raise ValueError(f"Invalid or unusable IPv4 address: {cleaned!r}.")
         return cleaned
 
     # Reject non-canonical inet_aton IPv4 forms (hex, octal, shorthand) that
@@ -326,7 +326,7 @@ def validate_bare_host(raw_host: str) -> str:
     except OSError:
         pass
     else:
-        raise ValueError(f"Niet-canoniek IPv4-adres is niet toegestaan: {cleaned!r}.")
+        raise ValueError(f"Non-canonical IPv4 address is not allowed: {cleaned!r}.")
 
     last_label = cleaned.rsplit(".", 1)[-1]
     if (
@@ -335,7 +335,7 @@ def validate_bare_host(raw_host: str) -> str:
         or _HEX_LABEL_RE.fullmatch(last_label)
     ):
         raise ValueError(
-            f"Ongeldige printer-hostnaam of IPv4-adres: {cleaned!r}."
+            f"Invalid printer hostname or IPv4 address: {cleaned!r}."
         )
     return cleaned
 
@@ -362,18 +362,18 @@ def parse_printer_host(raw_value: Any) -> ParsedHost:
         ValueError: If empty, malformed, or containing unsafe characters.
     """
     if not isinstance(raw_value, str):
-        raise ValueError("Printer-host moet een tekstwaarde zijn.")
+        raise ValueError("Printer host must be a string.")
     cleaned = raw_value.strip()
     if not cleaned or len(cleaned) > 300:
-        raise ValueError("Printer-host is leeg of te lang.")
+        raise ValueError("Printer host is empty or too long.")
     if any(ch.isspace() or ord(ch) < 32 or ch in "\"'<>\\`" for ch in cleaned):
-        raise ValueError("Printer-host bevat verboden spaties of HTML-tekens.")
+        raise ValueError("Printer host contains forbidden whitespace or HTML characters.")
 
     if "://" in cleaned:
         scheme_prefix = cleaned.split("://", 1)[0].lower()
         if scheme_prefix not in ("http", "https"):
             raise ValueError(
-                f"Niet-ondersteund URL-schema {scheme_prefix!r}; gebruik http of https."
+                f"Unsupported URL scheme {scheme_prefix!r}; use http or https."
             )
         parse_target = cleaned
     else:
@@ -381,23 +381,23 @@ def parse_printer_host(raw_value: Any) -> ParsedHost:
         if ":" in cleaned:
             _, right = cleaned.split(":", 1)
             if not right.rstrip("/").isdigit():
-                raise ValueError(f"Ongeldige host/poort-notatie: {cleaned!r}.")
+                raise ValueError(f"Invalid host/port format: {cleaned!r}.")
         parse_target = f"http://{cleaned}"
 
     parts = urlsplit(parse_target)
     if parts.username is not None or parts.password is not None:
-        raise ValueError("Printer-host mag geen gebruikersnaam of wachtwoord bevatten.")
+        raise ValueError("Printer host must not contain embedded credentials.")
     if parts.query or parts.fragment:
-        raise ValueError("Printer-host mag geen query-parameters of fragment bevatten.")
+        raise ValueError("Printer host must not contain query parameters or fragments.")
     if parts.path not in ("", "/"):
-        raise ValueError("Printer-host mag geen URL-pad bevatten.")
+        raise ValueError("Printer host must not contain a URL path.")
     if not parts.hostname:
-        raise ValueError("Printer-host mist een geldige hostnaam of IP-adres.")
+        raise ValueError("Printer host is missing a valid hostname or IP address.")
 
     try:
         port = parts.port
     except ValueError as exc:
-        raise ValueError(f"Ongeldig poortnummer in printer-host: {exc}") from exc
+        raise ValueError(f"Invalid port number in printer host: {exc}") from exc
 
     if port is not None:
         validate_port(port, "fluidd_port", min_port=1, max_port=65535)
@@ -467,14 +467,14 @@ def parse_and_validate_config(
     try:
         parsed: Any = json.loads(raw_config_json) if raw_config_json.strip() else {}
     except json.JSONDecodeError as exc:
-        return None, f"Configuratie bevat ongeldige JSON: {exc}"
+        return None, f"Configuration contains invalid JSON: {exc}"
 
     if not isinstance(parsed, dict):
-        return None, "Configuratie moet een JSON-object zijn."
+        return None, "Configuration must be a JSON object."
 
     raw_ip = parsed.get("printer_ip", "")
     if not isinstance(raw_ip, str):
-        return None, "printer_ip moet een tekstwaarde zijn (of leeg voor auto-detectie)."
+        return None, "printer_ip must be a string (or empty for automatic detection)."
 
     cleaned_ip = raw_ip.strip()
     try:
@@ -558,12 +558,12 @@ def resolve_target_host(
         try:
             parsed = parse_printer_host(query_host)
         except ValueError as exc:
-            return None, f"Ongeldige ?host= parameter: {exc}"
+            return None, f"Invalid ?host= parameter: {exc}"
         if not is_ssrf_safe_query_host(parsed.host, allowed_exact_hosts=allowed_exact):
             return (
                 None,
-                f"Host {parsed.host!r} geblokkeerd door LAN-beveiligingsbeleid "
-                "(alleen privé LAN-IP's, .local of geconfigureerde printer-hosts toegestaan).",
+                f"Host {parsed.host!r} blocked by LAN security policy "
+                "(only private LAN IPs, .local, or configured printer hosts are allowed).",
             )
         allowed_lower = {h.lower() for h in allowed_exact}
         return (
@@ -583,7 +583,7 @@ def resolve_target_host(
         try:
             parsed = parse_printer_host(settings.printer_ip)
         except ValueError as exc:
-            return None, f"Ongeldig printer_ip in Config: {exc}"
+            return None, f"Invalid printer_ip in Config: {exc}"
         return (
             ResolvedTarget(
                 host=parsed.host,
@@ -604,7 +604,7 @@ def resolve_target_host(
         except ValueError as exc:
             return (
                 None,
-                f"Actieve OrcaSlicer print_host ({raw_auto!r}) kon niet worden geparsed: {exc}",
+                f"Active OrcaSlicer print_host ({raw_auto!r}) could not be parsed: {exc}",
             )
         return (
             ResolvedTarget(
@@ -681,15 +681,15 @@ def resolve_ipv4_for_route(host: str, port: int = DEFAULT_CAMERA_PORT) -> str:
         raise
     except OSError as exc:
         raise HostResolutionError(
-            f"Kan printer-hostnaam {host!r} niet resolven naar IPv4 via mDNS/DNS ({exc}). "
-            "Controleer of de printer aan staat of vul het vaste LAN-IP in bij Config."
+            f"Could not resolve printer hostname {host!r} to IPv4 via mDNS/DNS ({exc}). "
+            "Verify the printer is powered on or set its static LAN IP in Config."
         ) from exc
 
     for _, _, _, _, sockaddr in infos:
         if sockaddr and sockaddr[0]:
             return str(sockaddr[0])
     raise HostResolutionError(
-        f"Geen IPv4-adres gevonden voor printer-hostnaam {host!r}."
+        f"No IPv4 address found for printer hostname {host!r}."
     )
 
 
@@ -793,9 +793,9 @@ def encode_creality_offer(offer_sdp: str) -> bytes:
         ValueError: If ``offer_sdp`` is empty, non-string, or oversized.
     """
     if not isinstance(offer_sdp, str) or not offer_sdp.strip():
-        raise ValueError("SDP-offer is leeg of ongeldig.")
+        raise ValueError("SDP offer is empty or invalid.")
     if len(offer_sdp.encode("utf-8")) > MAX_OFFER_SDP_BYTES:
-        raise ValueError("SDP-offer overschrijdt de maximale toegestane grootte.")
+        raise ValueError("SDP offer exceeds the maximum allowed size.")
     payload = json.dumps(
         {"type": "offer", "sdp": offer_sdp},
         separators=(",", ":"),
@@ -819,8 +819,8 @@ def decode_creality_answer(raw_body: bytes) -> str:
     stripped = raw_body.strip()
     if not stripped:
         raise CrealitySignalingError(
-            "Leeg antwoord van de printercamera. Mogelijk is de camerastream al bezet "
-            "door Creality Print of de Creality Cloud-app — sluit die eerst en klik op Herverbind.",
+            "Empty response from printer camera. The camera stream may already be in use "
+            "by Creality Print or the Creality Cloud app — close them first and click Reconnect.",
             code="busy",
             status_code=502,
         )
@@ -830,8 +830,8 @@ def decode_creality_answer(raw_body: bytes) -> str:
         decoded_bytes = base64.b64decode(compact, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise CrealitySignalingError(
-            "Ongeldige Base64-respons van de printercamera. Mogelijk is de stream bezet "
-            "door Creality Print of de Creality Cloud-app.",
+            "Invalid Base64 response from printer camera. The stream may already be in use "
+            "by Creality Print or the Creality Cloud app.",
             code="busy",
             status_code=502,
         ) from exc
@@ -840,14 +840,14 @@ def decode_creality_answer(raw_body: bytes) -> str:
         payload: Any = json.loads(decoded_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise CrealitySignalingError(
-            f"Ongeldige JSON in camera-antwoord: {exc}",
+            f"Invalid JSON in camera response: {exc}",
             code="invalid_response",
             status_code=502,
         ) from exc
 
     if not isinstance(payload, dict):
         raise CrealitySignalingError(
-            "Onverwacht antwoordformaat van de printercamera.",
+            "Unexpected response format from printer camera.",
             code="invalid_response",
             status_code=502,
         )
@@ -855,8 +855,8 @@ def decode_creality_answer(raw_body: bytes) -> str:
     sdp = payload.get("sdp")
     if not isinstance(sdp, str) or not sdp.strip().startswith("v=0"):
         raise CrealitySignalingError(
-            "Geen geldige SDP-stream ontvangen van de printer. Controleer of Creality Print "
-            "of de Creality Cloud-app de camera bezet houdt en probeer opnieuw.",
+            "No valid SDP stream received from printer. Check whether Creality Print "
+            "or the Creality Cloud app is holding the camera stream and try again.",
             code="busy",
             status_code=502,
         )
@@ -925,7 +925,7 @@ def exchange_creality_sdp(
                     is_private_peer = False
             if not is_private_peer:
                 raise CrealitySignalingError(
-                    f"Host {target.host!r} resolved buiten het privé RFC 1918 LAN ({peer_ip!r}).",
+                    f"Host {target.host!r} resolved outside the private RFC 1918 LAN ({peer_ip!r}).",
                     code="ssrf_blocked",
                     status_code=403,
                 )
@@ -962,22 +962,22 @@ def exchange_creality_sdp(
         raise
     except socket.gaierror as exc:
         raise CrealitySignalingError(
-            f"Kan printer-hostnaam {target.host!r} niet resolven via mDNS/DNS ({exc}). "
-            "Controleer of de printer aan staat of gebruik het vaste LAN-IP in Config.",
+            f"Could not resolve printer hostname {target.host!r} via mDNS/DNS ({exc}). "
+            "Verify the printer is powered on or enter its static LAN IP in Config.",
             code="dns_error",
             status_code=502,
         ) from exc
     except TimeoutError as exc:
         raise CrealitySignalingError(
-            f"Time-out na {timeout:.0f}s bij verbinden met {target.host}:{target.camera_port}. "
-            "Controleer of de printer aan staat en op hetzelfde netwerk bereikbaar is.",
+            f"Timed out after {timeout:.0f}s connecting to {target.host}:{target.camera_port}. "
+            "Verify the printer is powered on and reachable on this subnet.",
             code="timeout",
             status_code=504,
         ) from exc
     except (OSError, http.client.HTTPException) as exc:
         raise CrealitySignalingError(
-            f"Kan Creality camera-signaling niet bereiken op {target.host}:{target.camera_port} ({exc}). "
-            "Controleer het IP/hostnaam en de camerapoort (standaard 8000).",
+            f"Could not reach Creality camera signaling at {target.host}:{target.camera_port} ({exc}). "
+            "Check the IP/hostname and camera port (default 8000).",
             code="unreachable",
             status_code=502,
         ) from exc
@@ -986,19 +986,19 @@ def exchange_creality_sdp(
 
     if len(raw_body) > MAX_RESPONSE_BYTES:
         raise CrealitySignalingError(
-            "Antwoord van de printer is groter dan de toegestane limiet.",
+            "Printer response exceeded the maximum allowed size.",
             code="invalid_response",
             status_code=502,
         )
 
     if status < 200 or status >= 300:
         hint = (
-            " Sluit eventueel Creality Print of de Creality Cloud-app als die de stream gebruikt."
+            " Close Creality Print or the Creality Cloud app if they are using the stream."
             if status in (409, 429, 500, 503)
             else ""
         )
         raise CrealitySignalingError(
-            f"Printer weigerde camera-signaling (HTTP {status} {reason}).{hint}",
+            f"Printer rejected camera signaling (HTTP {status} {reason}).{hint}",
             code="http_error",
             status_code=502,
         )
@@ -1042,7 +1042,7 @@ def build_split_ui_html(
     Used identically by:
     - ``mode="pages"``: OrcaSlicer's optional ``Pages`` tab using
       ``window.orca.postMessage`` / ``window.orca.onMessage``.
-    - ``mode="device_ui"``: OrcaSlicer's standard *Device* (Apparaat) tab via
+    - ``mode="device_ui"``: OrcaSlicer's standard *Device* tab via
       the local ``127.0.0.1`` HTTP server using same-origin CSRF-protected
       ``fetch("/api/offer")`` and ``/api/state`` polling.
 
@@ -1061,7 +1061,7 @@ def build_split_ui_html(
     title_text = html.escape("Creality Camera + Fluidd", quote=True)
 
     return f"""<!DOCTYPE html>
-<html lang="nl">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -1321,21 +1321,21 @@ def build_split_ui_html(
     <header class="toolbar">
       <div class="toolbar-group">
         <span id="app-title" class="title">Creality Camera</span>
-        <span id="target-pill" class="target-pill">Wachten op printer...</span>
+        <span id="target-pill" class="target-pill">Waiting for printer...</span>
         <span id="status-badge" class="status-badge">
           <span class="status-dot"></span>
-          <span id="status-text">Initialiseren...</span>
+          <span id="status-text">Initializing...</span>
         </span>
       </div>
       <div class="toolbar-group">
-        <button id="btn-reconnect" class="primary" type="button">Herverbind</button>
-        <button id="btn-reload-fluidd" type="button">Vernieuw Fluidd</button>
+        <button id="btn-reconnect" class="primary" type="button">Reconnect</button>
+        <button id="btn-reload-fluidd" type="button">Reload Fluidd</button>
         <label class="width-control" for="panel-width-slider">
           <span>Camera</span>
           <input id="panel-width-slider" type="range" min="20" max="80" value="42" />
           <span id="panel-width-value">42%</span>
         </label>
-        <button id="btn-toggle-camera" type="button">Verberg camera</button>
+        <button id="btn-toggle-camera" type="button">Hide camera</button>
       </div>
     </header>
 
@@ -1344,11 +1344,11 @@ def build_split_ui_html(
         <iframe id="fluidd-frame" class="fluidd-frame" title="Fluidd Web Interface" src="about:blank"></iframe>
         <div id="fluidd-placeholder" class="fluidd-placeholder">
           <div class="card">
-            <h2 id="placeholder-title">Geen Creality-printer gedetecteerd</h2>
+            <h2 id="placeholder-title">No Creality printer detected</h2>
             <p id="placeholder-body">
-              Selecteer in OrcaSlicer een printerprofiel met een ingevulde Hostname/IP
-              (bijv. <code>192.168.1.50:4408</code> of <code>creality-hi.local:4408</code>),
-              of stel handmatig <code>printer_ip</code> in via
+              Select a printer profile in OrcaSlicer with a configured Hostname/IP
+              (e.g. <code>192.168.1.50:4408</code> or <code>creality-hi.local:4408</code>),
+              or set <code>printer_ip</code> manually in
               <code>Plugins &rarr; Creality WebRTC Camera (K2 / Hi) &rarr; Config</code>.
             </p>
             <p id="device-ui-note"></p>
@@ -1361,16 +1361,16 @@ def build_split_ui_html(
           <video id="camera-video" class="camera-video" autoplay playsinline muted controls></video>
           <div id="camera-overlay" class="camera-overlay">
             <div id="camera-banner" class="camera-banner">
-              <div id="camera-banner-title" class="camera-banner-title">Camera wacht op printer</div>
+              <div id="camera-banner-title" class="camera-banner-title">Camera waiting for printer</div>
               <div id="camera-banner-detail" class="camera-banner-detail">
-                Selecteer een printerprofiel met IP/hostnaam of stel printer_ip in via Config.
+                Select a printer profile with an IP/hostname or set printer_ip in Config.
               </div>
             </div>
           </div>
         </div>
         <div class="camera-footer">
-          <span id="camera-stats">Frames: 0 | Resolutie: -</span>
-          <span id="camera-hint">Tip: schakel de kamerverlichting in Fluidd in bij donker beeld.</span>
+          <span id="camera-stats">Frames: 0 | Resolution: -</span>
+          <span id="camera-hint">Tip: turn on the chamber light in Fluidd if the video is dark.</span>
         </div>
       </section>
     </main>
@@ -1455,7 +1455,7 @@ def build_split_ui_html(
           try {{ videoEl.cancelVideoFrameCallback(frameCallbackId); }} catch (_) {{}}
           frameCallbackId = null;
         }}
-        cameraStats.textContent = "Frames: 0 | Resolutie: -";
+        cameraStats.textContent = "Frames: 0 | Resolution: -";
       }}
 
       /** Track decoded video frames so live motion and resolution are visible. */
@@ -1466,7 +1466,7 @@ def build_split_ui_html(
             if (signal && signal.aborted) return;
             frameCount += 1;
             cameraStats.textContent =
-              "Frames: " + frameCount + " | Resolutie: " + videoEl.videoWidth + "x" + videoEl.videoHeight;
+              "Frames: " + frameCount + " | Resolution: " + videoEl.videoWidth + "x" + videoEl.videoHeight;
             if (frameCount === 1) {{
               clearReconnectTimer();
               autoReconnectAttempts = 0;
@@ -1482,7 +1482,7 @@ def build_split_ui_html(
             frameCount += 1;
             clearReconnectTimer();
             autoReconnectAttempts = 0;
-            cameraStats.textContent = "Resolutie: " + videoEl.videoWidth + "x" + videoEl.videoHeight;
+            cameraStats.textContent = "Resolution: " + videoEl.videoWidth + "x" + videoEl.videoHeight;
             hideCameraBanner();
             setStatus("Live", "ok");
           }}, opts);
@@ -1614,21 +1614,21 @@ def build_split_ui_html(
           return;
         }}
         const seq = connectSeq;
-        setStatus("Stream starten...", "warn");
-        showCameraBanner("Stream ontvangen...", "Wachten op eerste videoframe van de printer.", "warn");
+        setStatus("Starting stream...", "warn");
+        showCameraBanner("Stream received...", "Waiting for first video frame from printer.", "warn");
         try {{
           await activePc.setRemoteDescription({{ type: "answer", sdp: answerSdp }});
           if (seq !== connectSeq) return;
           // Do not overwrite "Live" if ontrack/frames already resolved on a fast LAN.
           if (frameCount === 0 && activePc && activePc.connectionState !== "connected") {{
-            setStatus("Stream starten...", "warn");
-            showCameraBanner("Stream ontvangen...", "Wachten op eerste videoframe van de printer.", "warn");
+            setStatus("Starting stream...", "warn");
+            showCameraBanner("Stream received...", "Waiting for first video frame from printer.", "warn");
           }}
         }} catch (err) {{
           if (seq !== connectSeq) return;
           const detail = err && err.message ? err.message : String(err);
-          setStatus("SDP fout", "err");
-          showCameraBanner("Kon SDP-antwoord niet toepassen", detail, "err");
+          setStatus("SDP error", "err");
+          showCameraBanner("Could not apply SDP answer", detail, "err");
           cleanupPeerConnection();
         }}
       }}
@@ -1642,10 +1642,10 @@ def build_split_ui_html(
         if (isPerm) {{
           permissionPaused = true;
         }}
-        setStatus(isPerm ? "Toestemming nodig" : "Camera fout", isPerm ? "warn" : "err");
+        setStatus(isPerm ? "Permission required" : "Camera error", isPerm ? "warn" : "err");
         showCameraBanner(
-          isPerm ? "OrcaSlicer-toestemming vereist" : "Kan camera niet verbinden",
-          msg.message || msg.error || "Onbekende fout tijdens camera-signaling.",
+          isPerm ? "OrcaSlicer permission required" : "Unable to connect camera",
+          msg.message || msg.error || "Unknown error during camera signaling.",
           isPerm ? "warn" : "err"
         );
         cleanupPeerConnection();
@@ -1660,10 +1660,10 @@ def build_split_ui_html(
           return;
         }}
         if (typeof RTCPeerConnection !== "function") {{
-          setStatus("WebRTC niet ondersteund", "err");
+          setStatus("WebRTC unsupported", "err");
           showCameraBanner(
-            "WebRTC niet beschikbaar in deze WebView",
-            "RTCPeerConnection ontbreekt in de ingebouwde WebView.",
+            "WebRTC unavailable in this WebView",
+            "RTCPeerConnection is missing in the embedded WebView.",
             "err"
           );
           return;
@@ -1677,8 +1677,8 @@ def build_split_ui_html(
         const abortController = new AbortController();
         activeAbortController = abortController;
 
-        setStatus("Verbinden...", "warn");
-        showCameraBanner("Camera verbinden...", "ICE-candidates verzamelen en handshake starten.", "warn");
+        setStatus("Connecting...", "warn");
+        showCameraBanner("Connecting camera...", "Gathering ICE candidates and starting handshake.", "warn");
 
         const pc = new RTCPeerConnection({{ iceServers: [] }});
         activePc = pc;
@@ -1691,22 +1691,22 @@ def build_split_ui_html(
               setStatus("Live", "ok");
               hideCameraBanner();
             }} else {{
-              setStatus("Verbonden", "ok");
+              setStatus("Connected", "ok");
             }}
           }} else if (pc.iceConnectionState === "failed") {{
-            setStatus("ICE fout", "err");
+            setStatus("ICE error", "err");
             showCameraBanner(
-              "WebRTC-verbinding verbroken (ICE failed)",
-              "Klik op Herverbind. Controleer of Creality Print/Cloud de camera niet bezet houdt.",
+              "WebRTC connection lost (ICE failed)",
+              "Click Reconnect. Verify Creality Print or Creality Cloud is not holding the camera.",
               "err"
             );
             cleanupPeerConnection();
             scheduleAutoReconnect();
           }} else if (pc.iceConnectionState === "disconnected") {{
-            setStatus("Verbinding verbroken", "warn");
+            setStatus("Disconnected", "warn");
             showCameraBanner(
-              "Cameraverbinding tijdelijk verbroken",
-              "Herstel wordt geprobeerd of klik op Herverbind.",
+              "Camera connection temporarily lost",
+              "Attempting recovery, or click Reconnect.",
               "warn"
             );
             scheduleAutoReconnect();
@@ -1720,10 +1720,10 @@ def build_split_ui_html(
             setStatus("Live", "ok");
             hideCameraBanner();
           }} else if (pc.connectionState === "failed") {{
-            setStatus("Verbinding mislukt", "err");
+            setStatus("Connection failed", "err");
             showCameraBanner(
-              "Cameraverbinding mislukt",
-              "Klik op Herverbind of controleer of de printer bereikbaar is.",
+              "Camera connection failed",
+              "Click Reconnect or verify the printer is reachable on your LAN.",
               "err"
             );
             cleanupPeerConnection();
@@ -1751,12 +1751,12 @@ def build_split_ui_html(
 
           const localSdp = pc.localDescription ? pc.localDescription.sdp : "";
           if (!localSdp) {{
-            throw new Error("Kon geen geldig lokaal SDP-offer aanmaken.");
+            throw new Error("Could not create a valid local SDP offer.");
           }}
           setStatus("Signaling...", "warn");
           showCameraBanner(
-            "Signaling met printer...",
-            "Wachten op SDP-antwoord van " + currentConfig.printer_ip + ":" + currentConfig.camera_port + ".",
+            "Signaling with printer...",
+            "Waiting for SDP answer from " + currentConfig.printer_ip + ":" + currentConfig.camera_port + ".",
             "warn"
           );
 
@@ -1790,8 +1790,8 @@ def build_split_ui_html(
         }} catch (err) {{
           if (seq !== connectSeq || activePc !== pc || (err && err.name === "AbortError")) return;
           const msg = err && err.message ? err.message : String(err);
-          setStatus("Fout", "err");
-          showCameraBanner("Camera fout", msg, "err");
+          setStatus("Error", "err");
+          showCameraBanner("Camera error", msg, "err");
           cleanupPeerConnection();
         }}
       }}
@@ -1810,14 +1810,14 @@ def build_split_ui_html(
         currentConfig = msg;
 
         if (msg.device_ui_error) {{
-          deviceUiNote.textContent = "Device-UI server waarschuwing: " + msg.device_ui_error;
-          cameraHint.textContent = "Device-UI poortconflict: " + msg.device_ui_error;
+          deviceUiNote.textContent = "Device-UI server warning: " + msg.device_ui_error;
+          cameraHint.textContent = "Device-UI port conflict: " + msg.device_ui_error;
         }} else if (msg.device_ui_url && UI_MODE === "pages") {{
-          deviceUiNote.textContent = "Apparaat-tabblad URL (Wi-Fi -> Device UI): " + msg.device_ui_url;
-          cameraHint.textContent = "Device UI: " + msg.device_ui_url + " | Tip: schakel LED in Fluidd in bij donker beeld.";
+          deviceUiNote.textContent = "Device tab URL (Wi-Fi -> Device UI): " + msg.device_ui_url;
+          cameraHint.textContent = "Device UI: " + msg.device_ui_url + " | Tip: turn on chamber LED in Fluidd if dark.";
         }} else {{
           deviceUiNote.textContent = "";
-          cameraHint.textContent = "Tip: schakel de kamerverlichting in Fluidd in bij donker beeld.";
+          cameraHint.textContent = "Tip: turn on the chamber light in Fluidd if the video is dark.";
         }}
 
         if (!msg.configured) {{
@@ -1828,20 +1828,20 @@ def build_split_ui_html(
           fluiddPlaceholder.classList.remove("hidden");
 
           if (msg.config_error) {{
-            targetPill.textContent = "Ongeldige configuratie";
-            setStatus("Configuratie fout", "err");
-            placeholderTitle.textContent = "Ongeldige printer- of pluginconfiguratie";
+            targetPill.textContent = "Invalid configuration";
+            setStatus("Config error", "err");
+            placeholderTitle.textContent = "Invalid printer or plugin configuration";
             placeholderBody.textContent = msg.config_error;
-            showCameraBanner("Ongeldige configuratie", msg.config_error, "err");
+            showCameraBanner("Invalid configuration", msg.config_error, "err");
           }} else {{
-            targetPill.textContent = "Geen printer gedetecteerd";
-            setStatus("Printer nodig", "warn");
-            placeholderTitle.textContent = "Geen Creality-printer gedetecteerd";
+            targetPill.textContent = "No printer detected";
+            setStatus("Printer required", "warn");
+            placeholderTitle.textContent = "No Creality printer detected";
             placeholderBody.textContent =
-              "Selecteer een printerprofiel met een geldige Hostname/IP (bijv. 192.168.1.50:4408 of creality-hi.local:4408), of vul printer_ip in via Plugins -> Creality WebRTC Camera (K2 / Hi) -> Config en klik op Herverbind.";
+              "Select a printer profile with a valid Hostname/IP (e.g. 192.168.1.50:4408 or creality-hi.local:4408), or set printer_ip in Plugins -> Creality WebRTC Camera (K2 / Hi) -> Config and click Reconnect.";
             showCameraBanner(
-              "Geen printer gedetecteerd",
-              "Selecteer een printerprofiel in OrcaSlicer of stel printer_ip in bij Plugins -> Config.",
+              "No printer detected",
+              "Select a printer profile in OrcaSlicer or set printer_ip in Plugins -> Config.",
               "warn"
             );
           }}
@@ -1869,7 +1869,7 @@ def build_split_ui_html(
         activeCameraTarget = newCameraTarget;
 
         // Only reconnect on explicit request or printer target change so steady-state
-        // /api/state polls or "Vernieuw Fluidd" never cause an infinite retry storm.
+        // /api/state polls or "Reload Fluidd" never cause an infinite retry storm.
         const shouldConnectCamera = msg.reconnect_camera === true || targetChanged;
         if (!cameraCollapsed && !document.hidden && shouldConnectCamera) {{
           autoReconnectAttempts = 0;
@@ -1913,8 +1913,8 @@ def build_split_ui_html(
         }} else if (msg.type === "signaling_error") {{
           handleSignalingError(msg);
         }} else if (msg.type === "error") {{
-          setStatus("Fout", "err");
-          showCameraBanner("Plugin fout", msg.message || "Onbekende fout.", "err");
+          setStatus("Error", "err");
+          showCameraBanner("Plugin error", msg.message || "Unknown error.", "err");
         }}
       }}
 
@@ -1938,11 +1938,11 @@ def build_split_ui_html(
         if (cameraCollapsed) {{
           cancelActiveSession();
           cameraPane.classList.add("collapsed");
-          btnToggleCamera.textContent = "Toon camera";
-          setStatus("Camera verborgen", "");
+          btnToggleCamera.textContent = "Show camera";
+          setStatus("Camera hidden", "");
         }} else {{
           cameraPane.classList.remove("collapsed");
-          btnToggleCamera.textContent = "Verberg camera";
+          btnToggleCamera.textContent = "Hide camera";
           autoReconnectAttempts = 0;
           permissionPaused = false;
           refreshDeviceState(false, true);
@@ -1986,10 +1986,10 @@ def build_split_ui_html(
         window.orca.onMessage(handleHostMessage);
         sendToHost({{ type: "ready" }});
       }} else {{
-        setStatus("Bridge ontbreekt", "err");
+        setStatus("Bridge unavailable", "err");
         showCameraBanner(
-          "OrcaSlicer JS-bridge niet beschikbaar",
-          "window.orca werd niet geinjecteerd door de host.",
+          "OrcaSlicer JS bridge unavailable",
+          "window.orca was not injected by the host.",
           "err"
         );
       }}
@@ -2033,7 +2033,7 @@ class DeviceUIHTTPServer(ThreadingHTTPServer):
         """
         if bind_host != "127.0.0.1":
             raise ValueError(
-                f"DeviceUIHTTPServer moet strikt op '127.0.0.1' binden, kreeg {bind_host!r}."
+                f"DeviceUIHTTPServer must bind strictly to '127.0.0.1', got {bind_host!r}."
             )
         if port != 0:
             validate_port(
@@ -2052,7 +2052,7 @@ class DeviceUIHTTPServer(ThreadingHTTPServer):
                 <= MAX_UPSTREAM_TIMEOUT_SECONDS
             )
         ):
-            raise ValueError("upstream_timeout is ongeldig.")
+            raise ValueError("upstream_timeout is invalid.")
 
         self._state_lock = threading.Lock()
         self._offer_semaphore = threading.BoundedSemaphore(value=MAX_CONCURRENT_SIGNALING)
@@ -2253,7 +2253,7 @@ class DeviceUIRequestHandler(BaseHTTPRequestHandler):
         if not values:
             return None, None
         if len(values) > 1:
-            return None, "Meerdere ?host= parameters zijn niet toegestaan."
+            return None, "Multiple ?host= parameters are not allowed."
         cleaned = values[0].strip()
         return (cleaned or None), None
 
@@ -2326,8 +2326,8 @@ class DeviceUIRequestHandler(BaseHTTPRequestHandler):
                     "ok": False,
                     "code": "invalid_session_token",
                     "error": (
-                        "Sessie-token verlopen of ongeldig (bijv. na plugin-herladen). "
-                        "Herlaad het Apparaat-tabblad in OrcaSlicer."
+                        "Session token expired or invalid (e.g. after reloading the plugin). "
+                        "Reload the Device tab in OrcaSlicer."
                     ),
                 },
             )
@@ -2380,7 +2380,7 @@ class DeviceUIRequestHandler(BaseHTTPRequestHandler):
                     "ok": False,
                     "code": "config_error",
                     "error": state.get("config_error")
-                    or "Geen printer geconfigureerd of gedetecteerd.",
+                    or "No printer configured or detected.",
                 },
             )
             return
@@ -2391,7 +2391,7 @@ class DeviceUIRequestHandler(BaseHTTPRequestHandler):
                 {
                     "ok": False,
                     "code": "busy_local",
-                    "error": "Er loopt al een verbindingspoging; wacht heel even en probeer opnieuw.",
+                    "error": "A camera connection attempt is already in progress; please wait and try again.",
                 },
             )
             return
@@ -2406,8 +2406,8 @@ class DeviceUIRequestHandler(BaseHTTPRequestHandler):
                     "ok": False,
                     "code": "permission_required",
                     "error": (
-                        "OrcaSlicer vraagt toestemming om verbinding te maken met de printer. "
-                        "Klik op 'Ja' in het toestemmingsvenster van OrcaSlicer en klik daarna op 'Herverbind'."
+                        "OrcaSlicer is requesting permission to connect to the printer. "
+                        "Click 'Yes' in the OrcaSlicer permission dialog, then click 'Reconnect'."
                     ),
                 },
             )
@@ -2467,14 +2467,14 @@ def start_device_ui_server(
     except PermissionError as exc:
         return (
             None,
-            f"OrcaSlicer blokkeerde het starten van de Device-UI server op 127.0.0.1:{port} ({exc}). "
-            "Sta lokale netwerk- en thread-permissie toe bij de plugin.",
+            f"OrcaSlicer blocked starting the Device-UI server on 127.0.0.1:{port} ({exc}). "
+            "Allow local network and threading permissions for this plugin.",
         )
     except OSError as exc:
         return (
             None,
-            f"Kon lokale Device-UI server op 127.0.0.1:{port} niet starten ({exc}). "
-            "Kies een andere device_ui_port in Config.",
+            f"Could not start local Device-UI server on 127.0.0.1:{port} ({exc}). "
+            "Choose a different device_ui_port in Config.",
         )
     except ValueError as exc:
         return None, str(exc)
@@ -2489,7 +2489,7 @@ def start_device_ui_server(
         thread.start()
     except (PermissionError, RuntimeError) as exc:
         server.server_close()
-        return None, f"Kon Device-UI serverthread niet starten: {exc}"
+        return None, f"Could not start Device-UI server thread: {exc}"
     return server, None
 
 
@@ -2801,7 +2801,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
             raw_json = self.get_config()
             parsed, cfg_error = parse_and_validate_config(raw_json)
         except Exception as exc:
-            parsed, cfg_error = None, f"Kon configuratie niet lezen: {exc}"
+            parsed, cfg_error = None, f"Could not read configuration: {exc}"
 
         snapshot = read_active_printer_on_ui_thread()
         with self._lock:
@@ -2943,7 +2943,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                         "type": "signaling_error",
                         "request_id": request_id,
                         "code": "busy",
-                        "message": "Er loopt al een verbindingspoging. Wacht heel even en probeer opnieuw.",
+                        "message": "A camera connection attempt is already in progress. Please wait and try again.",
                     }
                 )
             return
@@ -2972,8 +2972,8 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                         "request_id": request_id,
                         "code": "permission_required",
                         "message": (
-                            "OrcaSlicer vraagt toestemming om verbinding te maken met de printer. "
-                            "Klik op 'Ja' in het toestemmingsvenster van OrcaSlicer en klik daarna op 'Herverbind'."
+                            "OrcaSlicer is requesting permission to connect to the printer. "
+                            "Click 'Yes' in the OrcaSlicer permission dialog, then click 'Reconnect'."
                         ),
                     }
                 )
@@ -2999,7 +2999,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                         "type": "signaling_error",
                         "request_id": request_id,
                         "code": "unexpected_error",
-                        "message": f"Onverwachte fout tijdens camera-signaling: {exc}",
+                        "message": f"Unexpected error during camera signaling: {exc}",
                     }
                 )
         finally:
@@ -3020,7 +3020,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                 {
                     "type": "error",
                     "code": "invalid_message",
-                    "message": "Ongeldig berichtformaat ontvangen vanuit de pagina.",
+                    "message": "Invalid message format received from the page.",
                 }
             )
             return
@@ -3051,7 +3051,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                         "type": "signaling_error",
                         "request_id": request_id,
                         "code": "invalid_offer",
-                        "message": "Ontvangen WebRTC-offer mist een geldige SDP.",
+                        "message": "Received WebRTC offer is missing a valid SDP.",
                     }
                 )
                 return
@@ -3062,7 +3062,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                         "type": "signaling_error",
                         "request_id": request_id,
                         "code": "invalid_offer",
-                        "message": "SDP-offer overschrijdt de maximale toegestane grootte.",
+                        "message": "SDP offer exceeds the maximum allowed size.",
                     }
                 )
                 return
@@ -3087,7 +3087,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                         "request_id": request_id,
                         "code": "config_error",
                         "message": target_err
-                        or "Geen printer gedetecteerd. Selecteer een printerprofiel of stel printer_ip in.",
+                        or "No printer detected. Select a printer profile or set printer_ip in Config.",
                     }
                 )
                 return
@@ -3110,8 +3110,8 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                         "request_id": request_id,
                         "code": "permission_required",
                         "message": (
-                            "OrcaSlicer blokkeerde het starten van de achtergrondthread. "
-                            "Sta thread-permissie toe bij het activeren van de plugin."
+                            "OrcaSlicer blocked starting the background signaling thread. "
+                            "Allow threading permission when activating the plugin."
                         ),
                     }
                 )
@@ -3121,7 +3121,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
                         "type": "signaling_error",
                         "request_id": request_id,
                         "code": "thread_error",
-                        "message": f"Kon achtergrondthread niet starten: {exc}",
+                        "message": f"Could not start background thread: {exc}",
                     }
                 )
             return
@@ -3130,7 +3130,7 @@ class CrealityCameraPage(orca.pages.PagesPluginCapabilityBase):
             {
                 "type": "error",
                 "code": "unknown_message_type",
-                "message": f"Onbekend berichttype: {msg_type!r}.",
+                "message": f"Unknown message type: {msg_type!r}.",
             }
         )
 
