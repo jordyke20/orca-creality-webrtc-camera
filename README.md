@@ -1,4 +1,5 @@
 # Creality WebRTC Camera + Fluidd for OrcaSlicer (`v2.0.1`)
+<img width="1209" height="672" alt="image" src="https://github.com/user-attachments/assets/c48e3906-4bf1-45a4-a039-05c286cedb94" />
 
 A self-contained, single-file Python plugin (`creality_webrtc_camera_plugin.py`) for **OrcaSlicer 2.5.4+** that displays **Fluidd** on the left and the **live local Creality WebRTC camera stream** on the right — directly inside OrcaSlicer's standard **Device tab** (while keeping native Klipper/Moonraker G-code upload & printing 100% intact) **and/or** an optional **`Creality Camera` Pages tab**.
 
